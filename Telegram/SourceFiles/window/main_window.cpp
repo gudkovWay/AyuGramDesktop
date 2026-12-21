@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "window/main_window.h"
+#include "ayu/ui/frame02.h"
 
 #include "api/api_updates.h"
 #include "storage/localstorage.h"
@@ -699,6 +700,7 @@ void MainWindow::refreshTitleWidget() {
 		setNativeFrame(false);
 		_titleShadow.destroy();
 	}
+	Ayu::Frame02::InstallTitle(titleWidget());
 }
 
 void MainWindow::setupCanaryTitleLabel() {

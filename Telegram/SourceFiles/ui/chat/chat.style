@@ -11,7 +11,7 @@ using "ui/widgets/widgets.style";
 using "ui/menu_icons.style";
 using "chat_helpers/chat_helpers.style"; // GroupCallUserpics
 
-msgMaxWidth: 430px;
+msgMaxWidth: 560px;
 msgFont: font(fsize);
 msgNameFont: semiboldFont;
 msgNameStyle: semiboldTextStyle;
@@ -22,8 +22,8 @@ msgServiceUserpicSuggestionPhotoWidth: 100px;
 msgDateFont: font(13px);
 msgMinWidth: 160px;
 msgPhotoSize: 33px;
-msgPhotoSkip: 40px;
-msgPadding: margins(11px, 8px, 11px, 8px);
+msgPhotoSkip: 44px;
+msgPadding: margins(16px, 11px, 16px, 11px);
 msgTagBadgePadding: margins(5px, -1px, 5px, 0px);
 msgTagBadgeBoostSkip: 2px;
 
@@ -50,8 +50,8 @@ tagInfoAdminsOnlyLabel: FlatLabel(defaultFlatLabel) {
 	}
 }
 
-msgMargin: margins(16px, 6px, 56px, 2px);
-msgMarginTopAttached: 0px;
+msgMargin: margins(22px, 12px, 56px, 4px);
+msgMarginTopAttached: 4px;
 msgShadow: 2px;
 msgSelectionOffset: 30px;
 msgSelectionBottomSkip: 5px;
@@ -167,7 +167,7 @@ mediaInPaletteSelected: TextPalette(defaultTextPalette) {
 }
 
 minPhotoSize: 100px;
-maxMediaSize: 430px;
+maxMediaSize: 520px;
 maxStickerSize: 224px;
 maxAnimatedEmojiSize: 112px;
 maxGifSize: 320px;
@@ -203,7 +203,7 @@ historyScroll: ScrollArea(defaultScrollArea) {
 
 historyResizeWidth: 6px;
 
-historyPaddingBottom: 8px;
+historyPaddingBottom: 14px;
 
 historyPremiumToast: Toast(defaultToast) {
 	minWidth: msgMinWidth;
@@ -325,7 +325,7 @@ historyInfoToastIcon: icon {{ "toast/info", toastFg }};
 bubbleRadiusSmall: roundRadiusLarge;
 bubbleRadiusLarge: 16px;
 
-historyPhotoLeft: 14px;
+historyPhotoLeft: 20px;
 historyPhotoBubbleMinWidth: 200px;
 
 historyPeerUserpicFont: semiboldFont;

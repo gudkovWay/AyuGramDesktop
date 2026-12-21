@@ -17,6 +17,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_text_entities.h"
 #include "api/api_user_names.h"
 #include "chat_helpers/stickers_lottie.h"
+#include "chat_helpers/tabbed_selector.h"
 #include "core/application.h"
 #include "core/core_settings.h"
 #include "core/mime_type.h" // Core::IsMimeSticker
@@ -32,6 +33,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history_item_components.h"
 #include "history/history_streamed_drafts.h"
 #include "history/view/media/history_view_media.h"
+#include "history/view/reactions/history_view_reactions_strip.h"
 #include "history/view/history_view_element.h"
 #include "inline_bots/inline_bot_layout_item.h"
 #include "storage/storage_account.h"
@@ -49,15 +51,20 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/components/scheduled_messages.h"
 #include "data/components/sponsored_messages.h"
 #include "data/components/welcome_messages.h"
+#include "data/stickers/data_custom_emoji.h"
 #include "data/stickers/data_stickers.h"
+#include "window/window_session_controller.h"
 #include "data/notify/data_notify_settings.h"
 #include "data/data_ai_compose_tones.h"
 #include "data/data_bot_app.h"
 #include "data/data_changes.h"
+#include "data/data_document_media.h"
 #include "data/data_group_call.h"
 #include "data/data_folder.h"
 #include "data/data_channel.h"
 #include "data/data_chat.h"
+#include "data/data_reply_preview.h"
+#include "data/data_thread.h"
 #include "data/data_user.h"
 #include "data/data_file_origin.h"
 #include "data/data_download_manager.h"
@@ -360,6 +367,16 @@ Session::Session(not_null<Main::Session*> session)
 , _shortcutMessages(std::make_unique<ShortcutMessages>(this)) {
 	_cache->open(_session->local().cacheKey());
 	_bigFileCache->open(_session->local().cacheBigFileKey());
+	_cache->statsOnMain(
+	) | rpl::on_next([=](Storage::Cache::Database::Stats &&stats) {
+		_cacheEntries = int64(stats.full.count);
+		_cacheBytes = int64(stats.full.totalSize);
+	}, _lifetime);
+	_bigFileCache->statsOnMain(
+	) | rpl::on_next([=](Storage::Cache::Database::Stats &&stats) {
+		_mediaCacheEntries = int64(stats.full.count);
+		_mediaCacheBytes = int64(stats.full.totalSize);
+	}, _lifetime);
 
 	if constexpr (Platform::IsLinux()) {
 		const auto wasVersion = _session->local().oldMapVersion();
@@ -6317,6 +6334,216 @@ HistoryItem *Session::messageWithPeer(PeerId id) const {
 	}
 	_messagesWithPeer.erase(i);
 	return nullptr;
+}
+
+void Session::compactMemory(bool aggressive) {
+	constexpr auto kKeepTopDialogUserpics = 25;
+	reactions().compactCache(aggressive);
+	_session->cachedReactionIconFactory().compactCache(aggressive);
+	ReplyPreview::ClearAllMediaViews(this);
+	for (const auto &controller : _session->windows()) {
+		const auto selector = controller->tabbedSelector();
+		if (aggressive || !selector->isVisible()) {
+			selector->clearHeavyData();
+		}
+	}
+	if (aggressive) {
+		const auto compactRow = [](const not_null<Dialogs::Row*> &row) {
+			row->clearUserpicView();
+			const auto entry = row->entry();
+			entry->chatListPeerBadge().unloadAnimations();
+			if (const auto thread = row->thread()) {
+				thread->lastItemDialogsView().unloadHeavy();
+				thread->cloudDraftTextCache().unloadPersistentAnimation();
+			}
+		};
+		auto index = 0;
+		for (const auto &row : _chatsList.indexed()->all()) {
+			if (++index > kKeepTopDialogUserpics) {
+				compactRow(row);
+			}
+		}
+		for (const auto &[folderId, folder] : _folders) {
+			if (const auto list = folder->chatsList()) {
+				for (const auto &row : list->indexed()->all()) {
+					compactRow(row);
+				}
+			}
+		}
+		if (_chatsFilters) {
+			for (const auto &filter : _chatsFilters->list()) {
+				if (const auto list = filter.id()
+					? _chatsFilters->chatsListLoaded(filter.id())
+					: nullptr) {
+					auto filterIndex = 0;
+					for (const auto &row : list->indexed()->all()) {
+						if (++filterIndex > kKeepTopDialogUserpics) {
+							compactRow(row);
+						}
+					}
+				}
+			}
+		}
+	}
+	customEmojiManager().compactCache(aggressive);
+}
+
+void Session::recordStartupDocStep(const char *step) {
+	_startupDocSteps.emplace_back(
+		QString::fromLatin1(step),
+		int64(_documents.size()));
+}
+
+QString Session::memoryStatsJson() const {
+	auto totalMessages = int64(0);
+	for (const auto &[peerId, map] : _messages) {
+		totalMessages += int64(map.size());
+	}
+	auto totalViews = int64(0);
+	for (const auto &[item, views] : _views) {
+		totalViews += int64(views.size());
+	}
+	auto activePhotoViews = int64(0);
+	for (const auto &[photoId, photo] : _photos) {
+		if (photo->activeMediaView()) {
+			++activePhotoViews;
+		}
+	}
+	auto activeDocumentViews = int64(0);
+	auto activeDocCustomEmoji = int64(0);
+	auto activeDocStickers = int64(0);
+	auto activeDocAnimations = int64(0);
+	auto activeDocOther = int64(0);
+	auto activeDocBytes = int64(0);
+	for (const auto &[docId, doc] : _documents) {
+		if (const auto media = doc->activeMediaView()) {
+			++activeDocumentViews;
+			activeDocBytes += int64(media->bytes().size());
+			if (const auto thumb = media->thumbnail()) {
+				activeDocBytes += int64(thumb->width()) * int64(thumb->height()) * 4;
+			}
+			if (const auto sticker = doc->sticker()) {
+				if (sticker->setType == StickersType::Emoji) {
+					++activeDocCustomEmoji;
+				} else {
+					++activeDocStickers;
+				}
+			} else if (doc->isAnimation() || doc->isGifv()) {
+				++activeDocAnimations;
+			} else {
+				++activeDocOther;
+			}
+		}
+	}
+	const auto replyPreviewActive = int64(ReplyPreview::ActiveMediaViewCount(this));
+	auto dialogRows = int64(0);
+	auto dialogUserpicsCached = int64(0);
+	auto dialogUserpicsCachedBytes = int64(0);
+	auto dialogUserpicsUniqueCloudBytes = int64(0);
+	auto seenClouds = base::flat_set<const QImage*>();
+	const auto countList = [&](const Dialogs::IndexedList *list) {
+		if (!list) {
+			return;
+		}
+		for (const auto &row : list->all()) {
+			++dialogRows;
+			const auto &view = row->userpicView();
+			if (!view.cached.isNull() || view.cloud) {
+				++dialogUserpicsCached;
+				if (!view.cached.isNull()) {
+					dialogUserpicsCachedBytes += view.cached.sizeInBytes();
+				}
+				if (view.cloud && !view.cloud->isNull()) {
+					if (seenClouds.emplace(view.cloud.get()).second) {
+						dialogUserpicsUniqueCloudBytes += view.cloud->sizeInBytes();
+					}
+				}
+			}
+		}
+	};
+	countList(_chatsList.indexed());
+	for (const auto &[folderId, folder] : _folders) {
+		if (const auto list = folder->chatsList()) {
+			countList(list->indexed());
+		}
+	}
+	if (_chatsFilters) {
+		for (const auto &filter : _chatsFilters->list()) {
+			if (const auto list = filter.id()
+				? _chatsFilters->chatsListLoaded(filter.id())
+				: nullptr) {
+				countList(list->indexed());
+			}
+		}
+	}
+	auto stepsJson = QStringLiteral("{");
+	for (auto i = std::size_t(0); i != _startupDocSteps.size(); ++i) {
+		if (i > 0) {
+			stepsJson += ',';
+		}
+		stepsJson += QStringLiteral("\"%1\":%2")
+			.arg(_startupDocSteps[i].first)
+			.arg(_startupDocSteps[i].second);
+	}
+	stepsJson += '}';
+	const auto reactionIcons = int64(_reactions->iconsCacheCount());
+	const auto reactionFactory = int64(
+		_session->cachedReactionIconFactory().cacheCount());
+	const auto emojiStats = _customEmojiManager->memoryStats();
+	const auto h = _histories->memoryStats();
+	return QString(
+		"{\"peers\":%1,\"message_peers\":%2,\"messages\":%3,"
+		"\"views_items\":%4,\"views_total\":%5,\"heavy_view_parts\":%6,"
+		"\"photos\":%7,\"active_photo_views\":%8,"
+		"\"documents\":%9,\"sizeof_document_data\":%10,\"active_document_views\":%11,"
+		"\"active_doc_custom_emoji\":%12,\"active_doc_stickers\":%13,"
+		"\"active_doc_animations\":%14,\"active_doc_other\":%15,"
+		"\"active_doc_bytes\":%16,\"reply_preview_media\":%17,"
+		"\"reactions_icons_cache\":%18,\"reactions_factory_cache\":%19,"
+		"\"custom_emoji_instances\":%20,\"custom_emoji_active\":%21,\"custom_emoji_bytes\":%22,"
+		"\"webpages\":%23,"
+		"\"histories\":%24,\"loaded_histories\":%25,\"history_blocks\":%26,\"history_block_msgs\":%27,"
+		"\"dialog_rows\":%28,\"dialog_userpics_loaded\":%29,"
+		"\"dialog_userpics_cached_bytes\":%30,\"dialog_userpics_cloud_bytes\":%31,"
+		"\"cache_entries\":%32,\"cache_bytes\":%33,"
+		"\"media_cache_entries\":%34,\"media_cache_bytes\":%35,"
+		"\"startup_doc_steps\":%36}"
+	).arg(qint64(_peers.size()))
+		.arg(qint64(_messages.size()))
+		.arg(qint64(totalMessages))
+		.arg(qint64(_views.size()))
+		.arg(qint64(totalViews))
+		.arg(qint64(_heavyViewParts.size()))
+		.arg(qint64(_photos.size()))
+		.arg(qint64(activePhotoViews))
+		.arg(qint64(_documents.size()))
+		.arg(qint64(sizeof(DocumentData)))
+		.arg(qint64(activeDocumentViews))
+		.arg(activeDocCustomEmoji)
+		.arg(activeDocStickers)
+		.arg(activeDocAnimations)
+		.arg(activeDocOther)
+		.arg(activeDocBytes)
+		.arg(replyPreviewActive)
+		.arg(reactionIcons)
+		.arg(reactionFactory)
+		.arg(qint64(emojiStats.instances))
+		.arg(qint64(emojiStats.active))
+		.arg(qint64(emojiStats.bytes))
+		.arg(qint64(_webpages.size()))
+		.arg(qint64(h.histories))
+		.arg(qint64(h.loadedHistories))
+		.arg(qint64(h.blocks))
+		.arg(qint64(h.blockMessages))
+		.arg(qint64(dialogRows))
+		.arg(qint64(dialogUserpicsCached))
+		.arg(qint64(dialogUserpicsCachedBytes))
+		.arg(qint64(dialogUserpicsUniqueCloudBytes))
+		.arg(qint64(_cacheEntries))
+		.arg(qint64(_cacheBytes))
+		.arg(qint64(_mediaCacheEntries))
+		.arg(qint64(_mediaCacheBytes))
+		.arg(stepsJson);
 }
 
 } // namespace Data

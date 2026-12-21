@@ -449,11 +449,7 @@ void Manager::showButtonDelayed() {
 
 void Manager::applyList(const Data::PossibleItemReactionsRef &reactions) {
 	using Button = Strip::AddedButton;
-	_strip.applyList(
-		reactions.recent,
-		(/*reactions.customAllowed
-			? Button::Expand
-			: */Button::None));
+	_strip.applyList(reactions.recent, Button::None, /*mainOnly=*/true);
 	_tagsStrip = reactions.tags;
 }
 
@@ -484,6 +480,9 @@ void Manager::removeStaleButtons() {
 	_buttonHiding.erase(
 		ranges::remove_if(_buttonHiding, &Button::isHidden),
 		end(_buttonHiding));
+	if (!_button && _buttonHiding.empty()) {
+		clearAppearAnimations();
+	}
 }
 
 void Manager::paint(QPainter &p, const PaintContext &context) {

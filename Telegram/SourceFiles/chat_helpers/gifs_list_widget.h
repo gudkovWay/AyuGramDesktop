@@ -123,6 +123,7 @@ protected:
 	TabbedSelector::InnerFooter *getFooter() const override;
 	void processHideFinished() override;
 	void processPanelHideFinished() override;
+	void clearHeavyCache() override;
 	int countDesiredHeight(int newWidth) override;
 
 private:

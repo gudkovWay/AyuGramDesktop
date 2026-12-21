@@ -1933,16 +1933,14 @@ void StickersListWidget::checkVisibleLottie() {
 	}
 	const auto visibleTop = getVisibleTop();
 	const auto visibleBottom = getVisibleBottom();
-	const auto destroyAfterDistance = (visibleBottom - visibleTop) * 2;
+	const auto destroyAfterDistance = std::max(visibleBottom - visibleTop, 300);
 	const auto destroyAbove = visibleTop - destroyAfterDistance;
 	const auto destroyBelow = visibleBottom + destroyAfterDistance;
 	enumerateSections([&](const SectionInfo &info) {
 		if (destroyBelow <= info.rowsTop
 			|| destroyAbove >= info.rowsBottom) {
 			clearHeavyIn(shownSets()[info.section]);
-		} else if ((visibleTop > info.rowsTop && visibleTop < info.rowsBottom)
-			|| (visibleBottom > info.rowsTop
-				&& visibleBottom < info.rowsBottom)) {
+		} else if (info.rowsTop < visibleTop || info.rowsBottom > visibleBottom) {
 			pauseInvisibleLottieIn(info);
 		}
 		return true;
@@ -1964,44 +1962,60 @@ void StickersListWidget::clearHeavyIn(Set &set, bool clearSavedFrames) {
 }
 
 void StickersListWidget::pauseInvisibleLottieIn(const SectionInfo &info) {
-	const auto &set = shownSets()[info.section];
+	auto &set = shownSets()[info.section];
 	const auto player = set.lottiePlayer.get();
-	if (!player) {
-		return;
-	}
-	const auto pauseInRows = [&](int fromRow, int tillRow) {
-		Expects(fromRow <= tillRow);
-
-		for (auto i = fromRow; i != tillRow; ++i) {
+	const auto singleHeight = std::max(_singleSize.height(), 1);
+	const auto visibleTop = getVisibleTop();
+	const auto visibleBottom = getVisibleBottom();
+	const auto evictMargin = std::max(visibleBottom - visibleTop, 300);
+	const auto keepTop = visibleTop - evictMargin;
+	const auto keepBottom = visibleBottom + evictMargin;
+	const auto clampRow = [&](int y) {
+		return std::clamp(
+			(y - info.rowsTop) / singleHeight,
+			0,
+			info.rowsCount);
+	};
+	const auto visFrom = clampRow(visibleTop);
+	const auto visTill = std::clamp(
+		(visibleBottom - info.rowsTop + singleHeight - 1) / singleHeight,
+		0,
+		info.rowsCount);
+	const auto keepFrom = clampRow(keepTop);
+	const auto keepTill = std::clamp(
+		(keepBottom - info.rowsTop + singleHeight - 1) / singleHeight,
+		0,
+		info.rowsCount);
+	const auto processRows = [&](int fromRow, int tillRow) {
+		for (auto i = fromRow; i < tillRow; ++i) {
+			const auto shouldEvict = (i < keepFrom || i >= keepTill);
 			for (auto j = 0; j != _columnCount; ++j) {
 				const auto index = i * _columnCount + j;
 				if (index >= info.count) {
 					break;
 				}
-				if (const auto animated = set.stickers[index].lottie) {
-					player->pause(animated);
+				auto &sticker = set.stickers[index];
+				if (player) {
+					if (const auto animated = sticker.lottie) {
+						player->pause(animated);
+					}
+				}
+				if (shouldEvict) {
+					sticker.webm = nullptr;
+					if (!sticker.lottie) {
+						sticker.documentMedia = nullptr;
+						sticker.savedFrame = QImage();
+						sticker.savedFrameFor = QSize();
+					}
 				}
 			}
 		}
 	};
-
-	const auto visibleTop = getVisibleTop();
-	const auto visibleBottom = getVisibleBottom();
-	if (visibleTop >= info.rowsTop + _singleSize.height()
-		&& visibleTop < info.rowsBottom) {
-		const auto pauseHeight = (visibleTop - info.rowsTop);
-		const auto pauseRows = std::min(
-			pauseHeight / _singleSize.height(),
-			info.rowsCount);
-		pauseInRows(0, pauseRows);
+	if (visFrom > 0) {
+		processRows(0, visFrom);
 	}
-	if (visibleBottom > info.rowsTop
-		&& visibleBottom + _singleSize.height() <= info.rowsBottom) {
-		const auto pauseHeight = (info.rowsBottom - visibleBottom);
-		const auto pauseRows = std::min(
-			pauseHeight / _singleSize.height(),
-			info.rowsCount);
-		pauseInRows(info.rowsCount - pauseRows, info.rowsCount);
+	if (visTill < info.rowsCount) {
+		processRows(visTill, info.rowsCount);
 	}
 }
 
@@ -3108,6 +3122,10 @@ void StickersListWidget::processPanelHideFinished() {
 	if (_localSetsManager->clearInstalledLocally()) {
 		refreshStickers();
 	}
+	clearHeavyCache();
+}
+
+void StickersListWidget::clearHeavyCache() {
 	clearHeavyData();
 	if (_footer) {
 		_footer->clearHeavyData();
@@ -3128,11 +3146,66 @@ void StickersListWidget::setSection(Section section) {
 }
 
 void StickersListWidget::clearHeavyData() {
-	for (auto &set : shownSets()) {
-		clearHeavyIn(set, false);
+	constexpr auto kMaxSavedFramesBytes = int64(4) * 1024 * 1024;
+	auto keptSavedBytes = int64(0);
+	const auto visibleTop = getVisibleTop();
+	const auto visibleBottom = getVisibleBottom();
+	auto &shown = shownSets();
+	auto visibleSections = base::flat_set<int>();
+	if (!shown.empty() && visibleBottom > visibleTop) {
+		enumerateSections([&](const SectionInfo &info) {
+			if (info.rowsBottom >= visibleTop
+				&& info.rowsTop <= visibleBottom) {
+				visibleSections.emplace(info.section);
+			}
+			return true;
+		});
+	}
+	const auto clearSetWithBudget = [&](Set &set, bool allowKeep) {
+		if (!allowKeep || keptSavedBytes >= kMaxSavedFramesBytes) {
+			clearHeavyIn(set, true);
+			return;
+		}
+		auto setBytes = int64(0);
+		for (const auto &sticker : set.stickers) {
+			if (!sticker.savedFrame.isNull()) {
+				setBytes += sticker.savedFrame.sizeInBytes();
+			}
+		}
+		const auto keep = (setBytes > 0)
+			&& (keptSavedBytes + setBytes <= kMaxSavedFramesBytes);
+		if (keep) {
+			keptSavedBytes += setBytes;
+		}
+		clearHeavyIn(set, !keep);
+	};
+	for (auto i = 0; i != int(shown.size()); ++i) {
+		if (visibleSections.contains(i)) {
+			clearSetWithBudget(shown[i], true);
+		}
+	}
+	for (auto i = 0; i != int(shown.size()); ++i) {
+		if (!visibleSections.contains(i)) {
+			clearSetWithBudget(shown[i], i == 0);
+		}
 	}
 	for (auto &set : _searchShortcutSets) {
-		clearHeavyIn(set, false);
+		clearHeavyIn(set, true);
+	}
+	if (&shown != &_mySets) {
+		for (auto &set : _mySets) {
+			clearHeavyIn(set, true);
+		}
+	}
+	if (&shown != &_officialSets) {
+		for (auto &set : _officialSets) {
+			clearHeavyIn(set, true);
+		}
+	}
+	if (&shown != &_searchSets) {
+		for (auto &set : _searchSets) {
+			clearHeavyIn(set, true);
+		}
 	}
 }
 

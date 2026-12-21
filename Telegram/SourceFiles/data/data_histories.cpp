@@ -181,6 +181,21 @@ void Histories::clearAll() {
 	_map.clear();
 }
 
+Histories::MemoryStats Histories::memoryStats() const {
+	auto result = MemoryStats();
+	result.histories = int64(_map.size());
+	for (const auto &[peerId, history] : _map) {
+		if (!history->blocks.empty()) {
+			++result.loadedHistories;
+			result.blocks += int64(history->blocks.size());
+			for (const auto &block : history->blocks) {
+				result.blockMessages += int64(block->messages.size());
+			}
+		}
+	}
+	return result;
+}
+
 void Histories::readInbox(not_null<History*> history) {
 	DEBUG_LOG(("Reading: readInbox called."));
 	if (history->lastServerMessageKnown()) {

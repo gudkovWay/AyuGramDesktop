@@ -6,6 +6,8 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "settings/settings_common.h"
+#include "ayu/ui/frame02.h"
+#include "ayu/ui/frame02_controls.h"
 
 #include "base/timer.h"
 #include "lottie/lottie_icon.h"
@@ -33,9 +35,52 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_widgets.h"
 
 #include <QAction>
+#include <QPaintEvent>
 
 namespace Settings {
 namespace {
+
+class Frame02Button final : public Ui::SettingsButton {
+public:
+	Frame02Button(QWidget *parent, rpl::producer<QString> text,
+		const style::SettingsButton &st)
+	: Ui::SettingsButton(parent, std::move(text), st), _motion(this) {
+	}
+protected:
+	void paintEvent(QPaintEvent *event) override {
+		if (!Ayu::Frame02::Enabled()) return Ui::SettingsButton::paintEvent(event);
+		auto p = Painter(this);
+		p.setClipRect(event->rect());
+		paintBg(p, rect(), false);
+		Ayu::Frame02::PaintRow(p, rect(), _motion.state());
+		paintText(p, isOver(), width());
+		paintToggle(p, width());
+	}
+	void onStateChanged(State was, StateChangeSource source) override {
+		// Keep native toggle style and disabled cursor updates, but no unused ripple.
+		Ui::SettingsButton::onStateChanged(was, source);
+		if (Ayu::Frame02::Enabled()) finishAnimating();
+	}
+private:
+	Ayu::Frame02::ButtonMotion _motion;
+};
+
+std::optional<Ayu::Frame02::Glyph> Frame02Glyph(const style::icon *icon) {
+	using G = Ayu::Frame02::Glyph;
+	if (icon == &st::menuIconGroups) return G::Group;
+	if (icon == &st::menuIconChannel) return G::Channel;
+	if (icon == &st::menuIconUserShow || icon == &st::menuIconProfile) return G::User;
+	if (icon == &st::menuIconPhone) return G::Call;
+	if (icon == &st::menuIconSavedMessages) return G::Save;
+	if (icon == &st::menuIconPin) return G::Pin;
+	if (icon == &st::menuIconRestore) return G::Back;
+	if (icon == &st::menuIconSettings) return G::Settings;
+	if (icon == &st::menuIconNightMode) return G::Moon;
+	if (icon == &st::menuIconPalette) return G::Palette;
+	if (icon == &st::menuIconChatBubble) return G::Chat;
+	if (icon == &st::menuIconFave) return G::Star;
+	return std::nullopt;
+}
 
 [[nodiscard]] HighlightArgs MaybeFillFromRipple(
 		not_null<QWidget*> target,
@@ -431,9 +476,13 @@ void AddButtonIcon(
 	struct IconWidget {
 		IconWidget(QWidget *parent, IconDescriptor &&descriptor)
 		: widget(parent)
+		, original(descriptor.icon)
+		, glyph(Frame02Glyph(original))
 		, icon(std::move(descriptor)) {
 		}
 		Ui::RpWidget widget;
+		const style::icon *const original;
+		const std::optional<Ayu::Frame02::Glyph> glyph;
 		Icon icon;
 	};
 	const auto icon = button->lifetime().make_state<IconWidget>(
@@ -452,7 +501,13 @@ void AddButtonIcon(
 	icon->widget.paintRequest(
 	) | rpl::on_next([=] {
 		auto p = QPainter(&icon->widget);
-		icon->icon.paint(p, 0, 0);
+		if (!Ayu::Frame02::Enabled()) {
+			icon->icon.paint(p, 0, 0);
+		} else if (icon->glyph) {
+			Ayu::Frame02::PaintGlyph(p, icon->widget.rect(), *icon->glyph);
+		} else {
+			icon->original->paint(p, 0, 0, icon->widget.width(), Ayu::Frame02::Ivory());
+		}
 	}, icon->widget.lifetime());
 }
 
@@ -461,7 +516,7 @@ object_ptr<Button> CreateButtonWithIcon(
 		rpl::producer<QString> text,
 		const style::SettingsButton &st,
 		IconDescriptor &&descriptor) {
-	auto result = object_ptr<Button>(parent, std::move(text), st);
+	auto result = object_ptr<Button>(object_ptr<Frame02Button>(parent, std::move(text), st));
 	const auto button = result.data();
 	if (descriptor) {
 		AddButtonIcon(button, st, std::move(descriptor));

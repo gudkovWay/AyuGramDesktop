@@ -76,6 +76,7 @@ public:
 		return _lastPaintGeometry;
 	}
 	void resetLastPaintGeometry();
+	void unloadHeavy();
 
 	[[nodiscard]] bool isInTopicJump(int x, int y) const;
 	void addTopicJumpRipple(

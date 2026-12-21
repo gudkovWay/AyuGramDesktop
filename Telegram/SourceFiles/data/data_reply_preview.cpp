@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "data/data_reply_preview.h"
 
+#include "base/flat_set.h"
 #include "data/data_file_origin.h"
 #include "data/data_document.h"
 #include "data/data_document_media.h"
@@ -16,6 +17,14 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_chat.h"
 
 namespace Data {
+namespace {
+
+base::flat_set<ReplyPreview*> &ActiveReplyPreviews() {
+	static auto result = base::flat_set<ReplyPreview*>();
+	return result;
+}
+
+} // namespace
 
 ReplyPreview::ReplyPreview(not_null<DocumentData*> document)
 : _document(document) {
@@ -25,7 +34,51 @@ ReplyPreview::ReplyPreview(not_null<PhotoData*> photo)
 : _photo(photo) {
 }
 
-ReplyPreview::~ReplyPreview() = default;
+ReplyPreview::~ReplyPreview() {
+	ActiveReplyPreviews().remove(this);
+}
+
+void ReplyPreview::syncActiveTracking() {
+	if (_photoMedia || _documentMedia) {
+		ActiveReplyPreviews().emplace(this);
+	} else {
+		ActiveReplyPreviews().remove(this);
+	}
+}
+
+void ReplyPreview::clearMediaViews() {
+	if (_photoMedia && (!_photo || !_photo->loading(PhotoSize::Small))) {
+		_photoMedia = nullptr;
+	}
+	if (_documentMedia && (!_document || !_document->thumbnailLoading())) {
+		_documentMedia = nullptr;
+	}
+	syncActiveTracking();
+}
+
+void ReplyPreview::ClearAllMediaViews(not_null<Session*> owner) {
+	auto targets = std::vector<ReplyPreview*>();
+	for (const auto preview : ActiveReplyPreviews()) {
+		if ((preview->_photo && &preview->_photo->owner() == owner.get())
+			|| (preview->_document && &preview->_document->owner() == owner.get())) {
+			targets.push_back(preview);
+		}
+	}
+	for (const auto preview : targets) {
+		preview->clearMediaViews();
+	}
+}
+
+int ReplyPreview::ActiveMediaViewCount(not_null<const Session*> owner) {
+	auto count = 0;
+	for (const auto preview : ActiveReplyPreviews()) {
+		if ((preview->_photo && &preview->_photo->owner() == owner.get())
+			|| (preview->_document && &preview->_document->owner() == owner.get())) {
+			++count;
+		}
+	}
+	return count;
+}
 
 void ReplyPreview::prepare(
 		not_null<Image*> image,
@@ -98,6 +151,7 @@ Image *ReplyPreview::image(
 				checked = true;
 				_documentMedia = nullptr;
 			}
+			syncActiveTracking();
 		}
 	} else {
 		Assert(_photo != nullptr);
@@ -133,7 +187,10 @@ Image *ReplyPreview::image(
 			if (_good) {
 				checked = true;
 				_photoMedia = nullptr;
+			} else if (!loadThumbnail) {
+				_photoMedia = nullptr;
 			}
+			syncActiveTracking();
 		}
 	}
 	return image.get();

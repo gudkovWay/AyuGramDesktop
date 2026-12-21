@@ -65,6 +65,10 @@ public:
 	bool copyPreOnClick(const QVariant &context) override;
 	rpl::producer<> forcePopupMenuHideRequests() override;
 	void preparePopupMenu(not_null<QWidget*> widget) override;
+	QRect popupMenuBounds(not_null<QWidget*> widget) override;
+	bool paintMenuBackground(not_null<QWidget*> widget,
+		QPainter &p, QRect rect, bool selected) override;
+	void paintPopupMenuFrame(QPainter &p, QRect rect) override;
 	const Ui::Emoji::One *defaultEmojiVariant(
 		const Ui::Emoji::One *emoji) override;
 

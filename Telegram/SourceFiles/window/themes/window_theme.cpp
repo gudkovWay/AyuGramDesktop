@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "window/themes/window_theme.h"
+#include "ayu/ui/frame02.h"
 
 #include "window/themes/window_theme_preview.h"
 #include "window/themes/window_themes_chat.h"
@@ -529,12 +530,15 @@ void ChatBackground::start() {
 	_updates.events(
 	) | rpl::on_next([=](const BackgroundUpdate &update) {
 		refreshThemeWatcher();
-		if (update.paletteChanged()) {
+		const auto wasFrame02 = Ayu::Frame02::Enabled();
+		Ayu::Frame02::RefreshEnabled();
+		if (update.paletteChanged() || wasFrame02 != Ayu::Frame02::Enabled()) {
 			style::NotifyPaletteChanged();
 		}
 	}, _lifetime);
 
 	initialRead();
+	Ayu::Frame02::RefreshEnabled();
 
 	Core::App().domain().activeSessionValue(
 	) | rpl::filter([=](Main::Session *session) {

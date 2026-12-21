@@ -328,7 +328,9 @@ DocumentData::DocumentData(not_null<Data::Session*> owner, DocumentId id)
 
 DocumentData::~DocumentData() {
 	base::take(_thumbnail.loader).reset();
-	base::take(_videoThumbnail.loader).reset();
+	if (_videoThumbnail) {
+		base::take(_videoThumbnail->loader).reset();
+	}
 	destroyLoader();
 }
 
@@ -534,7 +536,9 @@ void DocumentData::setattributes(
 			_inlineThumbnailBytes = {};
 			_flags &= ~Flag::InlineThumbnailIsPath;
 			_thumbnail.clear();
-			_videoThumbnail.clear();
+			if (_videoThumbnail) {
+				_videoThumbnail->clear();
+			}
 		}
 	}
 
@@ -795,8 +799,18 @@ void DocumentData::updateThumbnails(
 				media->setThumbnail(std::move(preloaded));
 			}
 		});
+	if (!_videoThumbnail) {
+		// UpdateCloudFile also accepts progressive or dimensions-only hints.
+		if (!videoThumbnail.location.valid()
+			&& !videoThumbnail.progressivePartSize
+			&& (!videoThumbnail.location.width()
+				|| !videoThumbnail.location.height())) {
+			return;
+		}
+		_videoThumbnail = std::make_unique<Data::CloudFile>();
+	}
 	Data::UpdateCloudFile(
-		_videoThumbnail,
+		*_videoThumbnail,
 		videoThumbnail,
 		owner().cache(),
 		Data::kAnimationCacheTag,
@@ -901,18 +915,22 @@ int DocumentData::thumbnailByteSize() const {
 }
 
 bool DocumentData::hasVideoThumbnail() const {
-	return _videoThumbnail.location.valid();
+	return _videoThumbnail && _videoThumbnail->location.valid();
 }
 
 bool DocumentData::videoThumbnailLoading() const {
-	return _videoThumbnail.loader != nullptr;
+	return _videoThumbnail && _videoThumbnail->loader != nullptr;
 }
 
 bool DocumentData::videoThumbnailFailed() const {
-	return (_videoThumbnail.flags & Data::CloudFile::Flag::Failed);
+	return _videoThumbnail
+		&& (_videoThumbnail->flags & Data::CloudFile::Flag::Failed);
 }
 
 void DocumentData::loadVideoThumbnail(Data::FileOrigin origin) {
+	if (!_videoThumbnail) {
+		return;
+	}
 	const auto autoLoading = false;
 	const auto finalCheck = [=] {
 		if (const auto active = activeMediaView()) {
@@ -927,7 +945,7 @@ void DocumentData::loadVideoThumbnail(Data::FileOrigin origin) {
 	};
 	Data::LoadCloudFile(
 		&session(),
-		_videoThumbnail,
+		*_videoThumbnail,
 		origin,
 		LoadFromCloudOrLocal,
 		autoLoading,
@@ -937,11 +955,11 @@ void DocumentData::loadVideoThumbnail(Data::FileOrigin origin) {
 }
 
 const ImageLocation &DocumentData::videoThumbnailLocation() const {
-	return _videoThumbnail.location;
+	return _videoThumbnail ? _videoThumbnail->location : ImageLocation::Invalid();
 }
 
 int DocumentData::videoThumbnailByteSize() const {
-	return _videoThumbnail.byteSize;
+	return _videoThumbnail ? _videoThumbnail->byteSize : 0;
 }
 
 Storage::Cache::Key DocumentData::goodThumbnailCacheKey() const {
@@ -1288,16 +1306,16 @@ void DocumentData::save(
 		} else if (hasWebLocation()) {
 			_loader = std::make_unique<mtpFileLoader>(
 				&session(),
-				_urlLocation,
+				_web->location,
 				size,
 				size,
 				fromCloud,
 				autoLoading,
 				cacheTag());
-		} else if (!_access && !_url.isEmpty()) {
+		} else if (!_access && _web && !_web->url.isEmpty()) {
 			_loader = std::make_unique<webFileLoader>(
 				&session(),
-				_url,
+				_web->url,
 				toFile,
 				fromCloud,
 				autoLoading,
@@ -1731,13 +1749,13 @@ auto DocumentData::createStreamingLoader(
 }
 
 bool DocumentData::hasWebLocation() const {
-	return !_urlLocation.url().isEmpty();
+	return _web && !_web->location.isNull();
 }
 
 bool DocumentData::isNull() const {
 	return !hasRemoteLocation()
 		&& !hasWebLocation()
-		&& _url.isEmpty()
+		&& (!_web || _web->url.isEmpty())
 		&& !uploading()
 		&& _location.isEmpty();
 }
@@ -1759,7 +1777,9 @@ QByteArray DocumentData::fileReference() const {
 void DocumentData::refreshFileReference(const QByteArray &value) {
 	_fileReference = value;
 	_thumbnail.location.refreshFileReference(value);
-	_videoThumbnail.location.refreshFileReference(value);
+	if (_videoThumbnail) {
+		_videoThumbnail->location.refreshFileReference(value);
+	}
 }
 
 QString DocumentData::filename() const {
@@ -1779,8 +1799,23 @@ bool DocumentData::hasMimeType(const QString &mime) const {
 }
 
 void DocumentData::setMimeString(const QString &mime) {
-	_mimeString = mime;
-	_mimeString = std::move(_mimeString).toLower();
+	static const QString kCommon[] = {
+		u"application/x-tgsticker"_q,
+		u"image/webp"_q,
+		u"video/webm"_q,
+		u"video/mp4"_q,
+		u"image/jpeg"_q,
+		u"image/png"_q,
+		u"audio/ogg"_q,
+	};
+	auto lower = mime.toLower();
+	for (const auto &common : kCommon) {
+		if (common == lower) {
+			_mimeString = common;
+			return;
+		}
+	}
+	_mimeString = std::move(lower);
 }
 
 MediaKey DocumentData::mediaKey() const {
@@ -1789,9 +1824,9 @@ MediaKey DocumentData::mediaKey() const {
 
 Storage::Cache::Key DocumentData::cacheKey() const {
 	if (hasWebLocation()) {
-		return Data::WebDocumentCacheKey(_urlLocation);
-	} else if (!_access && !_url.isEmpty()) {
-		return Data::UrlCacheKey(_url);
+		return Data::WebDocumentCacheKey(_web->location);
+	} else if (!_access && _web && !_web->url.isEmpty()) {
+		return Data::UrlCacheKey(_web->url);
 	} else {
 		return Data::DocumentCacheKey(_dc, id);
 	}
@@ -1955,6 +1990,21 @@ void DocumentData::setRemoteLocation(
 		uint64 access,
 		const QByteArray &fileReference) {
 	_fileReference = fileReference;
+	if (!fileReference.isEmpty()) {
+		// Local storage decodes each location independently. Only coalesce
+		// equal bytes: a different thumbnail reference must not be replaced.
+		const auto share = [&](ImageLocation &location) {
+			const auto ref = location.fileReference();
+			if (ref.constData() != fileReference.constData()
+				&& ref == fileReference) {
+				location.refreshFileReference(fileReference);
+			}
+		};
+		share(_thumbnail.location);
+		if (_videoThumbnail) {
+			share(_videoThumbnail->location);
+		}
+	}
 	if (_dc != dc || _access != access) {
 		_dc = dc;
 		_access = access;
@@ -1989,11 +2039,23 @@ bool DocumentData::storyMedia() const {
 }
 
 void DocumentData::setContentUrl(const QString &url) {
-	_url = url;
+	if (!_web) {
+		if (url.isEmpty()) {
+			return;
+		}
+		_web = std::make_unique<WebData>();
+	}
+	_web->url = url;
 }
 
 void DocumentData::setWebLocation(const WebFileLocation &location) {
-	_urlLocation = location;
+	if (!_web) {
+		if (location.isNull()) {
+			return;
+		}
+		_web = std::make_unique<WebData>();
+	}
+	_web->location = location;
 }
 
 void DocumentData::collectLocalData(not_null<DocumentData*> local) {

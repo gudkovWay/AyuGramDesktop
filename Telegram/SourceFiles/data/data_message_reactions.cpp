@@ -58,6 +58,9 @@ constexpr auto kRecentReactionsLimit = 40;
 constexpr auto kMyTagsRequestTimeout = crl::time(1000);
 constexpr auto kTopRequestDelay = 60 * crl::time(1000);
 constexpr auto kTopReactionsLimit = 14;
+constexpr auto kAnimationCacheLimit = 48;
+constexpr auto kAnimationCacheIdle = crl::time(90000);
+constexpr auto kAnimationHandoff = crl::time(15000);
 constexpr auto kPaidAccumulatePeriod = 5 * crl::time(1000) + 500;
 
 [[nodiscard]] QString ReactionIdToLog(const ReactionId &id) {
@@ -619,7 +622,7 @@ DocumentData *Reactions::chooseGenericAnimation(
 			&Reaction::id)
 		: end(_available);
 	if (i != end(_available) && i->aroundAnimation) {
-		const auto view = i->aroundAnimation->createMediaView();
+		const auto view = animationMedia(i->aroundAnimation);
 		view->checkStickerLarge();
 		if (view->loaded()) {
 			return i->aroundAnimation;
@@ -659,15 +662,19 @@ DocumentData *Reactions::randomLoadedFrom(
 	}
 	ranges::shuffle(list);
 	const auto first = list.front();
-	const auto view = first->createMediaView();
+	const auto view = animationMedia(first);
 	view->checkStickerLarge();
 	if (view->loaded()) {
 		return first;
 	}
-	const auto k = ranges::find_if(list, [&](not_null<DocumentData*> value) {
-		return value->createMediaView()->loaded();
-	});
-	return (k != end(list)) ? (*k) : first;
+	for (const auto document : list) {
+		const auto active = document->activeMediaView();
+		if ((active && active->loaded())
+			|| (!active && !document->filepath().isEmpty())) {
+			return animationMedia(document)->owner();
+		}
+	}
+	return first;
 }
 
 void Reactions::applyFavorite(const ReactionId &id) {
@@ -764,29 +771,121 @@ void Reactions::preloadImageFor(const ReactionId &id) {
 	}
 }
 
+std::shared_ptr<DocumentMedia> Reactions::animationMedia(
+		not_null<DocumentData*> document) const {
+	if (const auto i = _iconsCache.find(document); i != end(_iconsCache)) {
+		i->second.lastUsed = crl::now();
+		return i->second.media;
+	}
+	if (_iconsCache.size() >= kAnimationCacheLimit) {
+		trimAnimationMedia(false);
+	}
+	auto media = document->createMediaView();
+	_iconsCache.emplace(document, AnimationEntry{ media, crl::now() });
+	return media;
+}
+
+int Reactions::iconsCacheCount() const {
+	return int(_iconsCache.size());
+}
+
+void Reactions::compactCache(bool aggressive) {
+	trimAnimationMedia(aggressive);
+}
+
+void Reactions::trimAnimationMedia(bool aggressive) const {
+	const auto now = crl::now();
+	const auto ttl = aggressive ? kAnimationHandoff : kAnimationCacheIdle;
+	const auto pinned = [&](not_null<DocumentData*> document, bool replay) {
+		const auto matches = [&](const Reaction &reaction) {
+			return document.get() == reaction.centerIcon
+				|| document == reaction.selectAnimation
+				|| document.get() == reaction.aroundAnimation;
+		};
+		if ((_paid && (matches(*_paid) || document == _paid->appearAnimation))
+			|| (_favorite && matches(*_favorite))) {
+			return true;
+		}
+		// Inline links and message effects preload once, then look up only
+		// activeMediaView() on subsequent clicks, potentially much later.
+		if (replay && (ranges::any_of(_available, matches)
+			|| ranges::any_of(_effects, matches))) {
+			return true;
+		}
+		return (!_genericAnimations.empty() && document == _genericAnimations.front())
+			|| document->loading()
+			|| document->thumbnailLoading()
+			|| document->videoThumbnailLoading();
+	};
+	for (auto i = _iconsCache.begin(); i != end(_iconsCache);) {
+		if (now - i->second.lastUsed >= ttl && !pinned(i->first, i->second.replay)) {
+			i = _iconsCache.erase(i);
+		} else {
+			++i;
+		}
+	}
+	// The limit is soft during a burst: never drop the only view between a
+	// preload and a click, or while the loader is still delivering its bytes.
+	while (_iconsCache.size() >= kAnimationCacheLimit) {
+		auto oldest = end(_iconsCache);
+		for (auto i = _iconsCache.begin(); i != end(_iconsCache); ++i) {
+			if (now - i->second.lastUsed >= kAnimationHandoff
+				&& (oldest == end(_iconsCache)
+					|| i->second.lastUsed < oldest->second.lastUsed)
+				&& !pinned(i->first, i->second.replay)) {
+				oldest = i;
+			}
+		}
+		if (oldest == end(_iconsCache)) {
+			break;
+		}
+		_iconsCache.erase(oldest);
+	}
+}
+
+void Reactions::preloadAnimation(not_null<DocumentData*> document) {
+	animationMedia(document)->checkStickerLarge();
+}
+
+void Reactions::retainForReplay(const std::shared_ptr<DocumentMedia> &media) {
+	if (media) {
+		if (const auto i = _iconsCache.find(media->owner()); i != end(_iconsCache)) {
+			i->second.replay = true;
+		}
+	}
+}
+
 void Reactions::preloadEffect(const Reaction &effect) {
+	const auto media = animationMedia(effect.aroundAnimation
+		? effect.aroundAnimation
+		: effect.selectAnimation.get());
+	retainForReplay(media);
 	if (effect.aroundAnimation) {
-		effect.aroundAnimation->createMediaView()->checkStickerLarge();
+		media->checkStickerLarge();
 	} else {
-		const auto premium = effect.selectAnimation;
-		premium->loadVideoThumbnail(premium->stickerSetOrigin());
+		media->videoThumbnailWanted(effect.selectAnimation->stickerSetOrigin());
 	}
 }
 
 void Reactions::preloadAnimationsFor(const ReactionId &id) {
+	const auto views = acquireAnimationsFor(id);
+	if (!id.emoji().isEmpty() && _images.contains(id)) {
+		retainForReplay(views.first);
+		retainForReplay(views.second);
+	}
+}
+
+auto Reactions::acquireAnimationsFor(const ReactionId &id) -> AnimationViews {
 	const auto preload = [&](DocumentData *document) {
-		const auto view = document
-			? document->activeMediaView()
-			: nullptr;
-		if (view) {
-			view->checkStickerLarge();
+		auto media = document ? animationMedia(document) : nullptr;
+		if (media) {
+			media->checkStickerLarge();
 		}
+		return media;
 	};
 	if (id.paid()) {
 		const auto fake = lookupPaid();
-		preload(fake->centerIcon);
-		preload(fake->aroundAnimation);
-		return;
+		return { preload(fake->centerIcon), preload(fake->aroundAnimation) };
 	}
 	const auto custom = id.custom();
 	const auto document = custom ? _owner->document(custom).get() : nullptr;
@@ -796,12 +895,10 @@ void Reactions::preloadAnimationsFor(const ReactionId &id) {
 		: id;
 	const auto i = ranges::find(_available, findId, &Reaction::id);
 	if (i == end(_available)) {
-		return;
+		return {};
 	}
-	if (!custom) {
-		preload(i->centerIcon);
-	}
-	preload(i->aroundAnimation);
+	const auto center = i->centerIcon ? i->centerIcon : i->selectAnimation.get();
+	return { custom ? nullptr : preload(center), preload(i->aroundAnimation) };
 }
 
 QImage Reactions::resolveReactionImageFor(const ReactionId &emoji) {
@@ -919,7 +1016,9 @@ void Reactions::loadImage(
 		if (!set.effect) {
 			set.fromSelectAnimation = fromSelectAnimation;
 		}
-		set.media = document->createMediaView();
+		set.media = set.effect
+			? document->createMediaView()
+			: animationMedia(document);
 		set.media->checkStickerLarge();
 	}
 	if (set.media->loaded()) {
@@ -1142,29 +1241,19 @@ void Reactions::updateDefault(const MTPDmessages_availableReactions &data) {
 	_defaultHash = data.vhash().v;
 
 	const auto &list = data.vreactions().v;
-	const auto oldCache = base::take(_iconsCache);
-	const auto toCache = [&](DocumentData *document) {
-		if (document) {
-			_iconsCache.emplace(document, document->createMediaView());
-		}
-	};
 	_active.clear();
 	_available.clear();
 	_active.reserve(list.size());
 	_available.reserve(list.size());
-	_iconsCache.reserve(list.size() * 4);
 	for (const auto &reaction : list) {
 		if (const auto parsed = parse(reaction)) {
 			_available.push_back(*parsed);
 			if (parsed->active) {
 				_active.push_back(*parsed);
-				toCache(parsed->appearAnimation);
-				toCache(parsed->selectAnimation);
-				toCache(parsed->centerIcon);
-				toCache(parsed->aroundAnimation);
 			}
 		}
 	}
+	compactCache(false);
 	if (_waitingForReactions) {
 		_waitingForReactions = false;
 		resolveReactionImages();
@@ -1173,22 +1262,18 @@ void Reactions::updateDefault(const MTPDmessages_availableReactions &data) {
 }
 
 void Reactions::updateGeneric(const MTPDmessages_stickerSet &data) {
-	const auto oldCache = base::take(_genericCache);
-	const auto toCache = [&](not_null<DocumentData*> document) {
-		if (document->sticker()) {
-			_genericAnimations.push_back(document);
-			_genericCache.emplace(document, document->createMediaView());
-		}
-	};
 	const auto &list = data.vdocuments().v;
 	_genericAnimations.clear();
 	_genericAnimations.reserve(list.size());
-	_genericCache.reserve(list.size());
-	for (const auto &sticker : data.vdocuments().v) {
-		toCache(_owner->processDocument(sticker));
+	for (const auto &sticker : list) {
+		const auto document = _owner->processDocument(sticker);
+		if (document->sticker()) {
+			_genericAnimations.push_back(document);
+		}
 	}
-	if (!_genericCache.empty()) {
-		_genericCache.front().second->checkStickerLarge();
+	compactCache(false);
+	if (!_genericAnimations.empty()) {
+		preloadAnimation(_genericAnimations.front());
 	}
 }
 
@@ -1227,13 +1312,8 @@ void Reactions::updateEffects(const MTPDmessages_availableEffects &data) {
 	_effectsHash = data.vhash().v;
 
 	const auto &list = data.veffects().v;
-	const auto toCache = [&](DocumentData *document) {
-		if (document) {
-			_iconsCache.emplace(document, document->createMediaView());
-		}
-	};
 	for (const auto &document : data.vdocuments().v) {
-		toCache(_owner->processDocument(document));
+		_owner->processDocument(document);
 	}
 	_effects.clear();
 	_effects.reserve(list.size());
@@ -1242,6 +1322,7 @@ void Reactions::updateEffects(const MTPDmessages_availableEffects &data) {
 			_effects.push_back(*parsed);
 		}
 	}
+	compactCache(false);
 	if (_waitingForEffects) {
 		_waitingForEffects = false;
 		resolveEffectImages();
@@ -1612,9 +1693,10 @@ not_null<Reaction*> Reactions::lookupPaid() {
 			.centerIcon = center,
 			.active = true,
 		});
-		_iconsCache.emplace(appear, appear->createMediaView());
-		_iconsCache.emplace(center, center->createMediaView());
-		_iconsCache.emplace(select, select->createMediaView());
+		const auto now = crl::now();
+		_iconsCache.emplace(appear, AnimationEntry{ appear->createMediaView(), now });
+		_iconsCache.emplace(center, AnimationEntry{ center->createMediaView(), now });
+		_iconsCache.emplace(select, AnimationEntry{ select->createMediaView(), now });
 
 		fillPaidReactionAnimations();
 	}

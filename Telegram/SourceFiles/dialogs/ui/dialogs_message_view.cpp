@@ -403,6 +403,22 @@ void MessageView::resetLastPaintGeometry() {
 	_lastPaintGeometry = QRect();
 }
 
+void MessageView::unloadHeavy() {
+	_textCachedFor = nullptr;
+	_senderCache = { st::dialogsTextWidthMin };
+	_textCache = { st::dialogsTextWidthMin };
+	_topics = nullptr;
+	_imagesCache.clear();
+	_imagesCache.shrink_to_fit();
+	_spoiler = nullptr;
+	_loadingContext = nullptr;
+	_leftIcon = nullptr;
+	_cornersCache = QImage();
+	_lastPaintGeometry = QRect();
+	_hasPlainLinkAtBegin = false;
+	_unreadMedia = false;
+}
+
 void MessageView::paint(
 		Painter &p,
 		const QRect &geometry,

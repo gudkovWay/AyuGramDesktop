@@ -333,6 +333,8 @@ void StickersListFooter::clearHeavyData() {
 		icon.lottie = nullptr;
 		icon.lifetime.destroy();
 		icon.stickerMedia = nullptr;
+		icon.thumbnailMedia = nullptr;
+		icon.custom = nullptr;
 		if (!info.visible) {
 			icon.savedFrame = QImage();
 		}
@@ -614,6 +616,7 @@ void StickersListFooter::processHideFinished() {
 	_subiconState.animation.stop();
 	_subiconState.animationStart = 0;
 	_subiconState.x.finish();
+	clearHeavyData();
 }
 
 void StickersListFooter::leaveToChildEvent(QEvent *e, QWidget *child) {

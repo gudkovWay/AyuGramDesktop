@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "ui/widgets/chat_filters_tabs_strip.h"
+#include "ayu/ui/frame02.h"
 
 #include "api/api_chat_filters_remove_manager.h"
 #include "boxes/choose_filter_box.h"
@@ -525,7 +526,9 @@ not_null<Ui::RpWidget*> AddChatFiltersTabsStrip(
 	) | rpl::on_next(rebuild, wrap->lifetime());
 	Core::App().settings().chatFiltersTabsModeValue(
 	) | rpl::on_next([=](ChatsFiltersTabsMode mode) {
-		slider->setTabsMode(HorizontalChatsFiltersTabsMode(mode));
+		slider->setTabsMode(Ayu::Frame02::Enabled()
+			? ChatsFiltersTabsMode::TextOnly
+			: HorizontalChatsFiltersTabsMode(mode));
 		scrollToIndex(slider->activeSection(), anim::type::instant);
 	}, wrap->lifetime());
 	rebuild();

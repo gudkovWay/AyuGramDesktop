@@ -14,6 +14,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 class HistoryWidget;
 class StackItem;
 class Image;
+class QShortcut;
+
+namespace Ayu { class VimNavigation; }
+namespace Ayu::Obsidian { class AiAssistantDock; }
 
 namespace Bot {
 struct SendCommandRequest;
@@ -116,6 +120,15 @@ public:
 	[[nodiscard]] not_null<Window::SessionController*> controller() const;
 	[[nodiscard]] Window::SeparateId windowId() const;
 	[[nodiscard]] bool isPrimary() const;
+
+	void toggleAiAssistantDock();
+	void setAiAssistantDockVisible(bool visible);
+	void openAiAssistantForMessage(
+		not_null<HistoryItem*> item,
+		bool draftReplyMode = false,
+		bool summarizeFromHere = false);
+	[[nodiscard]] bool isAiAssistantDockVisible() const;
+	[[nodiscard]] rpl::producer<bool> aiAssistantDockVisibleValue() const;
 	[[nodiscard]] bool isMainSectionShown() const;
 	[[nodiscard]] bool isThirdSectionShown() const;
 
@@ -349,6 +362,11 @@ private:
 
 	const base::unique_qptr<Dialogs::Widget> _dialogs;
 	const base::unique_qptr<HistoryWidget> _history;
+	std::unique_ptr<Ayu::VimNavigation> _vimNavigation;
+	object_ptr<Ayu::Obsidian::AiAssistantDock> _aiDock = { nullptr };
+	rpl::variable<bool> _aiDockVisible = false;
+	QShortcut *_aiDockShortcut = nullptr;
+	uint64_t _obsidianDockListenerId = 0;
 	object_ptr<Window::SectionWidget> _mainSection = { nullptr };
 	object_ptr<Window::SectionWidget> _thirdSection = { nullptr };
 	std::shared_ptr<Window::SectionMemento> _thirdSectionFromStack;

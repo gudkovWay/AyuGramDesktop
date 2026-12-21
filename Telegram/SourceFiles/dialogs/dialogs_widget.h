@@ -113,6 +113,10 @@ public:
 		const Window::SectionShow &params);
 	void setInnerFocus(bool unfocusSearch = false);
 	[[nodiscard]] bool searchHasFocus() const;
+	[[nodiscard]] Widget *vimListTarget(QWidget *focused = nullptr);
+	void vimMove(int direction);
+	void vimEnter();
+	void vimBack();
 
 	[[nodiscard]] Data::Forum *openedForum() const;
 
@@ -376,6 +380,7 @@ private:
 	std::unique_ptr<Suggestions> _suggestions;
 	std::vector<std::unique_ptr<Suggestions>> _hidingSuggestions;
 	class BottomButton;
+	object_ptr<Ui::AbstractButton> _frame02Settings = { nullptr };
 	object_ptr<BottomButton> _updateTelegram = { nullptr };
 	object_ptr<BottomButton> _loadMoreChats = { nullptr };
 	std::unique_ptr<Ui::DownloadBar> _downloadBar;

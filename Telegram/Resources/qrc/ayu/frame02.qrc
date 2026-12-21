@@ -1,0 +1,8 @@
+<RCC>
+    <qresource prefix="/gui">
+        <file alias="frame02.tdesktop-theme">../../frame02.tdesktop-theme</file>
+        <file alias="obsidian_stealth.tdesktop-theme">../../obsidian_stealth.tdesktop-theme</file>
+        <file alias="frame02/wood-horizontal.png">../../art/ayu/frame02/wood-horizontal.png</file>
+        <file alias="frame02/wood-vertical.png">../../art/ayu/frame02/wood-vertical.png</file>
+    </qresource>
+</RCC>

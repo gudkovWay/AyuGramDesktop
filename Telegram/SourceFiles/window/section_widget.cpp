@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "window/section_widget.h"
+#include "ayu/ui/frame02.h"
 
 #include "mainwidget.h"
 #include "mainwindow.h"
@@ -396,6 +397,10 @@ void SectionWidget::PaintBackground(
 		QSize fill,
 		QRect clip,
 		bool paused) {
+	if (Ayu::Frame02::Enabled()) {
+		p.fillRect(clip, Ayu::Frame02::Ink());
+		return;
+	}
 	const auto &background = theme->background();
 	if (background.colorForFill) {
 		p.fillRect(clip, *background.colorForFill);

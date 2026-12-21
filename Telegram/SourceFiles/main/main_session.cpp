@@ -278,20 +278,27 @@ Session::Session(
 		//
 		// Steps are chained via crl::on_main so that paint events
 		// can be processed between heavy file reads.
+		data().recordStartupDocStep("before_stickers");
 		local().readInstalledStickers();
+		data().recordStartupDocStep("installed_stickers");
 	}, [=] {
 		local().readInstalledMasks();
+		data().recordStartupDocStep("installed_masks");
 	}, [=] {
 		local().readInstalledCustomEmoji();
+		data().recordStartupDocStep("installed_custom_emoji");
 	}, [=] {
 		local().readFeaturedStickers();
+		data().recordStartupDocStep("featured_stickers");
 	}, [=] {
 		local().readFeaturedCustomEmoji();
+		data().recordStartupDocStep("featured_custom_emoji");
 	}, [=] {
 		local().readRecentStickers();
 		local().readRecentMasks();
 		local().readFavedStickers();
 		local().readSavedGifs();
+		data().recordStartupDocStep("recent_faved_gifs");
 	}, [=] {
 		data().stickers().notifyUpdated(Data::StickersType::Stickers);
 		data().stickers().notifyUpdated(Data::StickersType::Masks);

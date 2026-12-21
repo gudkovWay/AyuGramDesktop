@@ -58,6 +58,14 @@ public:
 	void unloadAll();
 	void clearAll();
 
+	struct MemoryStats {
+		int64 histories = 0;
+		int64 loadedHistories = 0;
+		int64 blocks = 0;
+		int64 blockMessages = 0;
+	};
+	[[nodiscard]] MemoryStats memoryStats() const;
+
 	void readInbox(not_null<History*> history);
 	void readInboxTill(not_null<HistoryItem*> item);
 	void readInboxTill(not_null<History*> history, MsgId tillId);

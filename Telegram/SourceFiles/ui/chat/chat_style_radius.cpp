@@ -6,6 +6,8 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "ui/chat/chat_style_radius.h"
+#include "ayu/ui/frame02.h"
+#include "ayu/ui/obsidian_design.h"
 #include "ui/chat/chat_style.h"
 #include "base/options.h"
 
@@ -33,7 +35,9 @@ int BubbleRadiusOverride = -1;
 [[nodiscard]] int EffectiveBubbleRadiusValue() {
 	return (BubbleRadiusOverride >= 0)
 		? BubbleRadiusOverride
-		: AppliedBubbleRadius;
+		: Ayu::Frame02::Enabled()
+			? ClampBubbleRadiusValue(Ayu::Obsidian::ActiveDesign().radii.card)
+			: AppliedBubbleRadius;
 }
 
 [[nodiscard]] int MapBubbleRadius(int sliderValue, int maximum) {

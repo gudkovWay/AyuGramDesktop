@@ -61,7 +61,8 @@ public:
 	};
 	void applyList(
 		const std::vector<not_null<const Data::Reaction*>> &list,
-		AddedButton button);
+		AddedButton button,
+		bool mainOnly = false);
 
 	void paint(
 		QPainter &p,
@@ -101,6 +102,9 @@ private:
 		DocumentData *selectAnimation = nullptr;
 		std::shared_ptr<Ui::AnimatedIcon> appear;
 		std::shared_ptr<Ui::AnimatedIcon> select;
+		std::pair<
+			std::shared_ptr<Data::DocumentMedia>,
+			std::shared_ptr<Data::DocumentMedia>> fly;
 		mutable Ui::Animations::Simple selectedScale;
 		AddedButton added = AddedButton::None;
 		bool appearAnimated = false;
@@ -113,6 +117,7 @@ private:
 	void clearStateForSelectFinished(ReactionIcons &icon);
 
 	[[nodiscard]] bool checkIconLoaded(ReactionDocument &entry) const;
+	void setVisibleRange(int from, int till);
 	void loadIcons();
 	void checkIcons();
 	void paintOne(
@@ -136,6 +141,8 @@ private:
 	Fn<void()> _update;
 
 	std::vector<ReactionIcons> _icons;
+	int _visibleFrom = 0;
+	int _visibleTill = 0;
 	AddedButton _button = AddedButton::None;
 	base::flat_map<not_null<DocumentData*>, ReactionDocument> _loadCache;
 	std::optional<ReactionIcons> _premiumIcon;
@@ -162,11 +169,16 @@ public:
 	CachedIconFactory &operator=(const CachedIconFactory &other) = delete;
 
 	[[nodiscard]] IconFactory createMethod();
+	void compactCache(bool aggressive);
+	[[nodiscard]] int cacheCount() const;
 
 private:
-	base::flat_map<
-		std::shared_ptr<Data::DocumentMedia>,
-		std::shared_ptr<Ui::AnimatedIcon>> _cache;
+	struct Entry {
+		std::shared_ptr<Ui::AnimatedIcon> icon;
+		crl::time lastUsed = 0;
+		int size = 0;
+	};
+	base::flat_map<std::shared_ptr<Data::DocumentMedia>, Entry> _cache;
 
 };
 

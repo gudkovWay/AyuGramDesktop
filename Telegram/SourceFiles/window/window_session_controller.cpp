@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "window/window_session_controller.h"
+#include "ayu/ui/frame02.h"
 
 #include "apiwrap.h"
 #include "api/api_cloud_password.h"
@@ -1665,7 +1666,8 @@ SessionController::SessionController(
 	const auto processFiltersMenu = [this] {
 		if (SessionNavigation::session().data().chatsFilters().has()) {
 			const auto isHorizontal
-				= Core::App().settings().chatFiltersHorizontal()
+				= Ayu::Frame02::Enabled()
+					|| Core::App().settings().chatFiltersHorizontal()
 					|| !enoughSpaceForFilters();
 			content()->toggleFiltersMenu(isHorizontal);
 			toggleFiltersMenu(!isHorizontal);
@@ -1902,6 +1904,7 @@ void SessionController::takeTabbedSelectorOwnershipFrom(
 		}
 		if (_tabbedSelector->parent() == parent) {
 			_tabbedSelector->hide();
+			_tabbedSelector->clearHeavyData();
 			_tabbedSelector->setParent(widget());
 		}
 	}
@@ -3616,14 +3619,22 @@ bool SessionController::chatThemeAlreadyCached(
 
 void SessionController::pushLastUsedChatTheme(
 		const std::shared_ptr<Ui::ChatTheme> &theme) {
+	const auto maxThemes = Ayu::Frame02::Enabled()
+		? 1
+		: kCustomThemesInMemory;
 	const auto i = ranges::find(_lastUsedCustomChatThemes, theme);
 	if (i == end(_lastUsedCustomChatThemes)) {
-		if (_lastUsedCustomChatThemes.size() >= kCustomThemesInMemory) {
+		while (_lastUsedCustomChatThemes.size() >= maxThemes) {
 			_lastUsedCustomChatThemes.pop_back();
 		}
 		_lastUsedCustomChatThemes.push_front(theme);
-	} else if (i != begin(_lastUsedCustomChatThemes)) {
-		std::rotate(begin(_lastUsedCustomChatThemes), i, i + 1);
+	} else {
+		if (i != begin(_lastUsedCustomChatThemes)) {
+			std::rotate(begin(_lastUsedCustomChatThemes), i, i + 1);
+		}
+		while (_lastUsedCustomChatThemes.size() > maxThemes) {
+			_lastUsedCustomChatThemes.pop_back();
+		}
 	}
 }
 

@@ -369,6 +369,13 @@ void InnerWidget::visibleTopBottomUpdated(
 		_userpicsCache = std::move(_userpics);
 	}
 
+	const auto visibleHeight = std::max(_visibleBottom - _visibleTop, 0);
+	const auto keepMargin = visibleHeight * 2;
+	session().data().unloadHeavyViewParts(
+		this,
+		_visibleTop - keepMargin,
+		_visibleBottom + keepMargin);
+
 	updateVisibleTopItem();
 	checkPreloadMore();
 	if (scrolledUp) {

@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/reactions/history_view_reactions_selector.h"
 
+#include "ayu/ui/frame02.h"
 #include "ui/widgets/labels.h"
 #include "ui/widgets/scroll_area.h"
 #include "ui/widgets/popup_menu.h"
@@ -56,6 +57,24 @@ constexpr auto kExpandDelay = crl::time(40);
 constexpr auto kAcceptClicksAfter = crl::time(300);
 constexpr auto kDefaultColumns = 8;
 constexpr auto kMinNonTransparentColumns = 7;
+
+const style::EmojiPan &SelectorStyle(
+		const style::EmojiPan &original,
+		not_null<QWidget*> parent) {
+	if (!Ayu::Frame02::Enabled()
+		|| &original != &st::reactPanelEmojiPan
+		|| !dynamic_cast<Ui::PopupMenu*>(parent->window())) {
+		return original;
+	}
+	static const auto result = [] {
+		auto style = st::reactPanelEmojiPan;
+		style.bg = st::menuBg;
+		style.categoriesBg = st::menuBg;
+		style.categoriesBgOver = st::menuBgOver;
+		return style;
+	}();
+	return result;
+}
 
 class StripEmoji final : public Ui::Text::CustomEmoji {
 public:
@@ -273,7 +292,7 @@ Selector::Selector(
 	bool child,
 	QWidget *mediaPreviewParent)
 : RpWidget(parent)
-, _st(st)
+, _st(SelectorStyle(st, parent))
 , _show(std::move(show))
 , _reactions(reactions)
 , _recent(std::move(recent))
@@ -993,19 +1012,14 @@ ChosenReaction Selector::lookupChosen(const Data::ReactionId &id) const {
 }
 
 void Selector::preloadAllRecentsAnimations() {
-	const auto preload = [&](DocumentData *document) {
-		const auto view = document
-			? document->activeMediaView()
-			: nullptr;
-		if (view) {
-			view->checkStickerLarge();
-		}
-	};
+	auto &reactions = _show->session().data().reactions();
 	for (const auto &reaction : _reactions.recent) {
-		if (!reaction.id.custom()) {
-			preload(reaction.centerIcon);
+		if (!reaction.id.custom() && reaction.centerIcon) {
+			reactions.preloadAnimation(reaction.centerIcon);
 		}
-		preload(reaction.aroundAnimation);
+		if (reaction.aroundAnimation) {
+			reactions.preloadAnimation(reaction.aroundAnimation);
+		}
 	}
 }
 

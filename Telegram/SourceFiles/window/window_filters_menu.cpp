@@ -6,6 +6,12 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "window/window_filters_menu.h"
+#include "ayu/ui/frame02.h"
+#include "ayu/ui/obsidian_design.h"
+#include "ayu/ui/vim_navigation.h"
+
+#include <QVariant>
+#include <algorithm>
 
 #include "menu/menu_mark_as_read.h"
 #include "mainwindow.h"
@@ -119,7 +125,13 @@ FiltersMenu::FiltersMenu(
 	setup();
 }
 
-FiltersMenu::~FiltersMenu() = default;
+FiltersMenu::~FiltersMenu() {
+	if (const auto window = _outer.window()) {
+		if (window->property("ayu-vim-indicator-owner").toString() == QStringLiteral("rail")) {
+			window->setProperty("ayu-vim-indicator-owner", QString());
+		}
+	}
+}
 
 void FiltersMenu::setup() {
 	setupDragAndDrop();
@@ -136,9 +148,43 @@ void FiltersMenu::setup() {
 	// as folders are reordered and the favorite appears or disappears.
 	_outer.setVisualTabOrder(true);
 	_container->setVisualTabOrder(true);
+	_outer.setProperty("ayu-vim-indicator", true);
+	if (const auto window = _outer.window()) {
+		window->setProperty("ayu-vim-indicator-owner", QStringLiteral("rail"));
+	}
 	_outer.paintRequest(
 	) | rpl::on_next([=](QRect clip) {
 		auto p = QPainter(&_outer);
+		p.setClipRect(clip);
+		if (Ayu::Frame02::Enabled()) {
+			const auto d = Ayu::Obsidian::ActiveDesign();
+			p.fillRect(clip, d.surfaces.bg1);
+			p.setPen(QPen(d.borders.subtle, d.borders.widthPx));
+			p.drawLine(_outer.width() - 1, 0, _outer.width() - 1, _outer.height());
+			if (const auto window = _outer.window()) {
+				window->setProperty("ayu-vim-indicator-owner", QStringLiteral("rail"));
+				const auto mode = window->property("ayu-vim-mode").toInt();
+				const auto label = Ayu::VimModeLabel(mode);
+				if (!label.isEmpty()) {
+					const auto chipH = style::ConvertScale(22);
+					const auto padX = style::ConvertScale(4);
+					const auto padBottom = style::ConvertScale(8);
+					const auto chipRect = QRect(
+						padX,
+						_outer.height() - chipH - padBottom,
+						std::max(0, _outer.width() - padX * 2 - 1),
+						chipH);
+					Ayu::Frame02::PaintStatusChip(
+						p,
+						chipRect,
+						label,
+						(mode == 2)
+							? Ayu::Frame02::ChipTone::Accent
+							: Ayu::Frame02::ChipTone::Neutral);
+				}
+			}
+			return;
+		}
 		p.setPen(Qt::NoPen);
 		p.setBrush(st::windowFiltersButton.textBg);
 		p.drawRect(clip);
@@ -147,11 +193,14 @@ void FiltersMenu::setup() {
 	_parent->heightValue(
 	) | rpl::on_next([=](int height) {
 		const auto width = st::windowFiltersWidth;
+		const auto vimReserve = Ayu::Frame02::Enabled()
+			? style::ConvertScale(36)
+			: 0;
 		_outer.setGeometry({ 0, 0, width, height });
 		_menu.resizeToWidth(width);
 		_menu.move(0, 0);
 		_scroll.setGeometry(
-			{ 0, _menu.height(), width, height - _menu.height() });
+			{ 0, _menu.height(), width, std::max(0, height - _menu.height() - vimReserve) });
 		_container->resizeToWidth(width);
 		_container->move(0, 0);
 	}, _outer.lifetime());

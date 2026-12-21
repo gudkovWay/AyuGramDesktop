@@ -6,6 +6,8 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/controls/history_view_compose_controls.h"
+#include "ayu/ui/frame02.h"
+#include "ayu/ui/frame02_controls.h"
 
 #include "base/call_delayed.h"
 #include "base/event_filter.h"
@@ -1263,7 +1265,7 @@ ComposeControls::ComposeControls(
 	: nullptr)
 , _chosenStarsCount(_features.editMessageStars ? 0 : std::optional<int>())
 , _attachToggle(_features.attachments
-	? Ui::CreateChild<Ui::IconButton>(_wrap.get(), _st.attach)
+	? Ayu::Frame02::MakeKeyButton(_wrap.get(), _st.attach, Ayu::Frame02::Glyph::Attach).release()
 	: nullptr)
 , _tabbedSelectorToggle(Ui::CreateChild<Ui::EmojiButton>(
 	_wrap.get(),
@@ -1319,6 +1321,10 @@ ComposeControls::ComposeControls(
 , _unavailableEmojiPasted(std::move(descriptor.unavailableEmojiPasted))
 , _saveDraftTimer([=] { saveDraft(); })
 , _saveCloudDraftTimer([=] { saveCloudDraft(); }) {
+	Ayu::Frame02::InstallKey(_tabbedSelectorToggle, Ayu::Frame02::Glyph::Emoji);
+	_field->focusedChanges() | rpl::on_next([=] {
+		if (Ayu::Frame02::Enabled()) _wrap->update();
+	}, _wrap->lifetime());
 	if (_st.radius > 0) {
 		_backgroundRect.emplace(_st.radius, _st.bg);
 	}
@@ -4960,7 +4966,10 @@ void ComposeControls::updateControlsGeometry(QSize size) {
 		&& !_commentsShown->isHidden();
 	const auto giftToUser = _giftToUser
 		&& !_giftToUser->isHidden();
+	const auto obsidianPadX = Ayu::Frame02::Enabled() ? style::ConvertScale(12) : 0;
+	const auto obsidianFieldInset = Ayu::Frame02::Enabled() ? style::ConvertScale(10) : 0;
 	const auto fieldWidth = size.width()
+		- (2 * obsidianPadX + 2 * obsidianFieldInset)
 		- (commentsShown
 			? (_commentsShown->width() + _st.commentsSkip)
 			: 0)
@@ -5015,7 +5024,7 @@ void ComposeControls::updateControlsGeometry(QSize size) {
 
 	const auto buttonsTop = size.height() - _st.attach.height;
 
-	auto left = 0;
+	auto left = obsidianPadX;
 	if (commentsShown) {
 		_commentsShown->moveToLeft(left, buttonsTop);
 		left += _commentsShown->width() + _st.commentsSkip;
@@ -5037,6 +5046,7 @@ void ComposeControls::updateControlsGeometry(QSize size) {
 		_sendAs->moveToLeft(left, buttonsTop);
 		left += _sendAs->width();
 	}
+	left += obsidianFieldInset;
 	const auto fieldHeight = composeFieldHeight();
 	const auto fieldTop = size.height() - _st.padding.bottom() - fieldHeight;
 	_field->moveToLeft(left, fieldTop);
@@ -5053,7 +5063,7 @@ void ComposeControls::updateControlsGeometry(QSize size) {
 		0,
 		fieldTop - _st.padding.top() - _header->height());
 
-	auto right = 0;
+	auto right = obsidianPadX;
 	if (_starsReaction) {
 		_starsReaction->moveToRight(right, buttonsTop);
 		right += _starsReaction->width() + _st.starsSkip;
@@ -5676,6 +5686,31 @@ void ComposeControls::updateAttachBotsMenu() {
 }
 
 void ComposeControls::paintBackground(QPainter &p, QRect full, QRect clip) {
+	if (Ayu::Frame02::Enabled()) {
+		p.save();
+		p.setClipRect(clip, Qt::IntersectClip);
+		p.setClipRect(full, Qt::IntersectClip);
+		const auto padX = style::ConvertScale(12);
+		const auto padY = style::ConvertScale(4);
+		const auto pillTop = _field->isHidden()
+			? full.top()
+			: std::max(full.top() + padY, _field->y() - _st.padding.top());
+		const auto pillBottom = full.bottom() - padY;
+		const auto pillRect = (!_field->isHidden() && pillBottom > pillTop)
+			? QRect(
+				full.left() + padX,
+				pillTop,
+				std::max(0, full.width() - 2 * padX),
+				pillBottom - pillTop + 1)
+			: QRect();
+		Ayu::Frame02::PaintComposeBar(
+			p,
+			full,
+			pillRect,
+			_field->hasFocus() || _field->rawTextEdit()->hasFocus());
+		p.restore();
+		return;
+	}
 	if (_backgroundRect) {
 		auto hq = PainterHighQualityEnabler(p);
 		p.setBrush(_st.bg);

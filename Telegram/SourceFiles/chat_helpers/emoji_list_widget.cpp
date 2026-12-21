@@ -3477,13 +3477,23 @@ void EmojiListWidget::processHideFinished() {
 		_pickerSelected = v::null;
 	}
 	unloadAllCustom();
+	if (_footer) {
+		_footer->clearHeavyData();
+	}
 	clearSelection();
 }
 
 void EmojiListWidget::processPanelHideFinished() {
-	unloadAllCustom();
+	clearHeavyCache();
 	if (_localSetsManager->clearInstalledLocally()) {
 		refreshCustom();
+	}
+}
+
+void EmojiListWidget::clearHeavyCache() {
+	unloadAllCustom();
+	if (_footer) {
+		_footer->clearHeavyData();
 	}
 }
 

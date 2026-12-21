@@ -168,6 +168,7 @@ public:
 	void setSearchRightReserved(int value);
 
 	void hideFinished();
+	void clearHeavyData();
 	void showStarted();
 	void beforeHiding();
 	void afterShown();
@@ -415,6 +416,8 @@ public:
 	rpl::producer<bool> disableScrollRequests() const;
 
 	virtual object_ptr<InnerFooter> createFooter() = 0;
+	virtual void clearHeavyCache() {
+	}
 
 protected:
 	void visibleTopBottomUpdated(

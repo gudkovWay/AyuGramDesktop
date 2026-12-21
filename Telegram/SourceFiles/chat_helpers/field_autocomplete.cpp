@@ -979,7 +979,14 @@ void FieldAutocomplete::hideFinish() {
 	hide();
 	_hiding = false;
 	_filter = u"-"_q;
+	_emoji = nullptr;
+	_mrows.clear();
+	_hrows.clear();
+	_brows.clear();
+	_srows.clear();
+	_cache = QPixmap();
 	_inner->clearSel(true);
+	_inner->rowsUpdated();
 }
 
 void FieldAutocomplete::showAnimated() {

@@ -552,6 +552,7 @@ private:
 
 	Ui::VideoUserpic *validateVideoUserpic(not_null<Row*> row);
 	Ui::VideoUserpic *validateVideoUserpic(not_null<History*> history);
+	void evictOffscreenUserpics(bool aggressive = false);
 
 	Row *shownRowByKey(Key key);
 	[[nodiscard]] const std::vector<SubItem> &activeSubItems(
@@ -818,6 +819,7 @@ private:
 
 	rpl::variable<ChildListShown> _childListShown;
 	base::Timer _freezeTimer;
+	base::Timer _evictUserpicsTimer;
 	float64 _narrowRatio = 0.;
 	bool _geometryInited = false;
 

@@ -4,6 +4,9 @@
 # For license and copyright information please follow this link:
 # https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
+enable_testing()
+include(${CMAKE_CURRENT_LIST_DIR}/test_frame02.cmake)
+
 add_executable(test_text WIN32)
 init_target(test_text "(tests)")
 

@@ -6,6 +6,10 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/history_view_top_bar_widget.h"
+#include "ayu/ui/frame02.h"
+#include "ayu/ui/frame02_controls.h"
+#include "ayu/ui/obsidian_design.h"
+#include "mainwidget.h"
 
 #include "history/history.h"
 #include "history/view/history_view_send_action.h"
@@ -120,6 +124,48 @@ QString SwitchToChooseFromQuery() {
 	return u"from:"_q;
 }
 
+MainWidget *FindOwningMainWidget(QWidget *widget) {
+	for (auto *cur = widget; cur; cur = cur->parentWidget()) {
+		if (auto *main = dynamic_cast<MainWidget*>(cur)) {
+			return main;
+		}
+	}
+	return nullptr;
+}
+
+class AiAssistantToggleButton final : public Ui::IconButton {
+public:
+	AiAssistantToggleButton(
+		QWidget *parent,
+		const style::IconButton &st,
+		std::function<bool()> isOpen)
+	: Ui::IconButton(parent, st)
+	, _isOpen(std::move(isOpen))
+	, _motion(this) {
+	}
+
+protected:
+	void onStateChanged(State was, StateChangeSource source) override {
+		Ui::AbstractButton::onStateChanged(was, source);
+		update();
+	}
+
+	void paintEvent(QPaintEvent *event) override {
+		auto p = QPainter(this);
+		p.setClipRect(event->rect());
+		const auto open = _isOpen && _isOpen();
+		auto st = _motion.state();
+		if (open) {
+			st.primary = true;
+		}
+		Ayu::Frame02::PaintKey(p, rect(), Ayu::Frame02::Glyph::Spark, st);
+	}
+
+private:
+	std::function<bool()> _isOpen;
+	Ayu::Frame02::ButtonMotion _motion;
+};
+
 TopBarWidget::TopBarWidget(
 	QWidget *parent,
 	not_null<Window::SessionController*> controller)
@@ -131,15 +177,22 @@ TopBarWidget::TopBarWidget(
 , _sendNow(this, tr::lng_selected_send_now(), st::defaultActiveButton)
 , _delete(this, tr::lng_selected_delete(), st::defaultActiveButton)
 , _messageShot(this, tr::ayu_MessageShotTopBarText(), st::defaultActiveButton)
-, _back(this, st::historyTopBarBack)
-, _cancelChoose(this, st::topBarCloseChoose)
-, _call(this, st::topBarCall)
-, _groupCall(this, st::topBarGroupCall)
-, _search(this, st::topBarSearch)
-, _infoToggle(this, st::topBarInfo)
-, _menuToggle(this, st::topBarMenuToggle)
-, _recentActions(this, st::topBarRecentActions)
-, _admins(this, st::topBarAdmins)
+, _back(Ayu::Frame02::MakeKeyButton(this, st::historyTopBarBack, Ayu::Frame02::Glyph::Back))
+, _cancelChoose(Ayu::Frame02::MakeKeyButton(this, st::topBarCloseChoose, Ayu::Frame02::Glyph::Cancel))
+, _call(Ayu::Frame02::MakeKeyButton(this, st::topBarCall, Ayu::Frame02::Glyph::Call))
+, _groupCall(Ayu::Frame02::MakeKeyButton(this, st::topBarGroupCall, Ayu::Frame02::Glyph::Call))
+, _search(Ayu::Frame02::MakeKeyButton(this, st::topBarSearch, Ayu::Frame02::Glyph::Search))
+, _infoToggle(Ayu::Frame02::MakeKeyButton(this, st::topBarInfo, Ayu::Frame02::Glyph::Info))
+, _aiAssistantToggle(object_ptr<AiAssistantToggleButton>(
+	this,
+	st::topBarInfo,
+	[this] {
+		const auto main = FindOwningMainWidget(this);
+		return main && main->isAiAssistantDockVisible();
+	}))
+, _menuToggle(Ayu::Frame02::MakeKeyButton(this, st::topBarMenuToggle, Ayu::Frame02::Glyph::Menu))
+, _recentActions(Ayu::Frame02::MakeKeyButton(this, st::topBarRecentActions, Ayu::Frame02::Glyph::Info))
+, _admins(Ayu::Frame02::MakeKeyButton(this, st::topBarAdmins, Ayu::Frame02::Glyph::Shield))
 , _titlePeerText(st::windowMinWidth / 3)
 , _onlineUpdater([=] { updateOnlineDisplay(); }) {
 	setAttribute(Qt::WA_OpaquePaintEvent);
@@ -175,6 +228,21 @@ TopBarWidget::TopBarWidget(
 	_menuToggle->addClickHandler([=](auto) { showPeerMenu(); });
 	_menuToggle->setAcceptBoth(true, true);
 	_infoToggle->setClickedCallback([=] { toggleInfoSection(); });
+	_aiAssistantToggle->setAccessibleName(u"AI Assistant"_q);
+	_aiAssistantToggle->setToolTip(u"AI Assistant (Ctrl+Shift+A)"_q);
+	_aiAssistantToggle->setClickedCallback([=] {
+		if (const auto main = FindOwningMainWidget(this)) {
+			main->toggleAiAssistantDock();
+		}
+	});
+	crl::on_main(this, [=] {
+		if (const auto main = FindOwningMainWidget(this)) {
+			main->aiAssistantDockVisibleValue(
+			) | rpl::on_next([=](bool) {
+				_aiAssistantToggle->update();
+			}, lifetime());
+		}
+	});
 
 	_recentActions->setClickedCallback([=]
 	{
@@ -559,7 +627,12 @@ void TopBarWidget::paintEvent(QPaintEvent *e) {
 		: -st::topBarHeight;
 	const auto slidingTop = std::max(selectedButtonsTop, searchFieldTop);
 
-	p.fillRect(QRect(0, 0, width(), st::topBarHeight), st::topBarBg);
+	if (Ayu::Frame02::Enabled()) {
+		Ayu::Frame02::PaintTimber(p, QRect(0, 0, width(), st::topBarHeight),
+			Ayu::Frame02::Surface::Header, Ayu::Frame02::MaterialOffset(p));
+	} else {
+		p.fillRect(QRect(0, 0, width(), st::topBarHeight), st::topBarBg);
+	}
 	if (slidingTop < 0) {
 		p.translate(0, slidingTop + st::topBarHeight);
 		paintTopBar(p);
@@ -1318,9 +1391,17 @@ void TopBarWidget::updateControlsGeometry() {
 	} else {
 		_rightTaken += _menuToggle->width() + st::topBarSkip;
 	}
+	_aiAssistantToggle->moveToRight(_rightTaken, otherButtonsTop);
+	if (!_aiAssistantToggle->isHidden()) {
+		_rightTaken += _aiAssistantToggle->width();
+	}
 	_infoToggle->moveToRight(_rightTaken, otherButtonsTop);
 	if (!_infoToggle->isHidden()) {
-		_infoToggle->moveToRight(_rightTaken, otherButtonsTop);
+		_aiAssistantToggle->moveToRight(_rightTaken, otherButtonsTop);
+	if (!_aiAssistantToggle->isHidden()) {
+		_rightTaken += _aiAssistantToggle->width();
+	}
+	_infoToggle->moveToRight(_rightTaken, otherButtonsTop);
 		_rightTaken += _infoToggle->width();
 	}
 	if (!_call->isHidden() || !_groupCall->isHidden()) {
@@ -1450,6 +1531,8 @@ void TopBarWidget::updateControlsVisibility() {
 	}
 	_menuToggle->setVisible(hasMenu
 		&& !_chooseForReportReason
+		&& (_narrowRatio < 1.));
+	_aiAssistantToggle->setVisible(!_chooseForReportReason
 		&& (_narrowRatio < 1.));
 	_infoToggle->setVisible(hasInfo
 		&& !isOneColumn

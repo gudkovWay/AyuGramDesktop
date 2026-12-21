@@ -618,6 +618,10 @@ void GifsListWidget::processHideFinished() {
 }
 
 void GifsListWidget::processPanelHideFinished() {
+	clearHeavyCache();
+}
+
+void GifsListWidget::clearHeavyCache() {
 	clearHeavyData();
 	if (_footer) {
 		_footer->clearHeavyData();

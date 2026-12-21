@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "ui/controls/send_button.h"
+#include "ayu/ui/frame02.h"
 
 #include "lang/lang_tag.h"
 #include "lottie/lottie_icon.h"
@@ -26,11 +27,40 @@ constexpr auto kVoiceToRoundIndex = 0;
 constexpr auto kRoundToVoiceIndex = 1;
 constexpr auto kForbiddenOpacity = 0.5;
 
+bool Frame02Simple(SendButton::State state) {
+	return Ayu::Frame02::Enabled() && !state.starsToSend && !state.forbidden
+		&& !state.fillBgOverride.isValid()
+		&& state.type != SendButton::Type::Slowmode
+		&& state.type != SendButton::Type::EditPrice;
+}
+
+Ayu::Frame02::Glyph Frame02Glyph(SendButton::Type type) {
+	using G = Ayu::Frame02::Glyph;
+	using T = SendButton::Type;
+	switch (type) {
+	case T::Record: return G::Microphone;
+	case T::Round: return G::Video;
+	case T::Save: return G::Save;
+	case T::Cancel: return G::Cancel;
+	case T::Schedule: return G::Schedule;
+	case T::Stop: return G::Stop;
+	default: return G::Send;
+	}
+}
+
 } // namespace
 
 SendButton::SendButton(QWidget *parent, const style::SendButton &st)
 : RippleButton(parent, st.inner.ripple)
 , _st(st)
+, _frame02Motion(this)
+, _frame02Animation([this](crl::time now) {
+	if (!Frame02Simple(_state) || !isVisible() || anim::Disabled()) {
+		_frame02Change.finish();
+	}
+	update();
+	return _frame02Change.animating(now);
+})
 , _lastRippleShape(currentRippleShape()) {
 	updateSize();
 }
@@ -47,6 +77,11 @@ void SendButton::setState(State state) {
 	const auto voiceRoundTransition = isVoiceRoundTransition(
 		previousType,
 		newType);
+	const auto frame02Simple = Frame02Simple(_state) && Frame02Simple(state);
+	if (!frame02Simple) {
+		_frame02Animation.stop();
+		_frame02Change.retarget(1., crl::now(), 0, true);
+	}
 
 	const auto hasSlowmode = (_state.slowmodeDelay > 0);
 	const auto hasSlowmodeChanged = hasSlowmode != (state.slowmodeDelay > 0);
@@ -55,7 +90,7 @@ void SendButton::setState(State state) {
 	const auto animate = hasSlowmodeChanged
 		|| (!hasSlowmode && withSameSlowmode != _state);
 
-	if (animate && !voiceRoundTransition) {
+	if (animate && !voiceRoundTransition && !frame02Simple) {
 		_contentFrom = grabContent();
 	}
 
@@ -110,7 +145,17 @@ void SendButton::setState(State state) {
 		Unexpected("Send button type.");
 	}());
 
-	if (voiceRoundTransition) {
+	if (frame02Simple) {
+		_voiceRoundAnimating = false;
+		_stateChangeAnimation.stop();
+		_frame02From = Frame02Glyph(previousType);
+		const auto now = crl::now();
+		_frame02Change.retarget(0., now, 0, true);
+		_frame02Change.retarget(1., now, previousType == newType ? 0 : 160, anim::Disabled());
+		if (_frame02Change.animating(now)) _frame02Animation.start();
+		updateSize();
+		setPointerCursor(true);
+	} else if (voiceRoundTransition) {
 		_voiceRoundAnimating = true;
 
 		const auto toRound = (newType == Type::Round);
@@ -149,12 +194,23 @@ void SendButton::setState(State state) {
 
 void SendButton::finishAnimating() {
 	_stateChangeAnimation.stop();
+	_frame02Animation.stop();
+	_frame02Change.finish();
 	updateSize();
 	update();
 }
 
 void SendButton::paintEvent(QPaintEvent *e) {
 	auto p = QPainter(this);
+	// Paid, forbidden and countdown states retain their native information.
+	if (Frame02Simple(_state)) {
+		p.setClipRect(e->rect());
+		auto state = _frame02Motion.state();
+		state.primary = (_state.type == Type::Send);
+		Ayu::Frame02::PaintKeyTransition(p, rect(), _frame02From,
+			Frame02Glyph(_state.type), _frame02Change.value(crl::now()), state);
+		return;
+	}
 
 	auto over = (isDown() || isOver());
 

@@ -5,6 +5,9 @@
 //
 // Copyright @Radolyn, 2026
 #include "ayu/ui/settings/settings_appearance.h"
+#include "ayu/ui/frame02.h"
+#include "ayu/ui/obsidian_design.h"
+#include "window/themes/window_theme.h"
 
 #include "lang_auto.h"
 #include "ayu/ayu_settings.h"
@@ -189,6 +192,52 @@ void BuildAppearance(SectionBuilder &builder, AyuSectionBuilder &ayu) {
 	auto *settings = &AyuSettings::getInstance();
 
 	builder.addSubsectionTitle(tr::ayu_CategoryAppearance());
+	builder.addButton({
+		.id = u"ayu/frame02"_q,
+		.title = tr::ayu_Frame02Interface(),
+		.st = &st::settingsButtonNoIcon,
+		.onClick = [controller = builder.controller()] {
+			if (Window::Theme::Apply(Ayu::Frame02::ThemePath())) {
+				Window::Theme::KeepApplied();
+				(void)Ayu::Obsidian::ReloadDesignFromDisk();
+				Ayu::Obsidian::RefreshLiveAccent();
+				ShowRestartPrompt(controller);
+			}
+		},
+	});
+	builder.addDividerText(tr::ayu_Frame02InterfaceDescription());
+	builder.addSkip();
+	ayu.addSettingToggle({
+		.id = u"ayu/rainlitEffects"_q,
+		.title = tr::ayu_RainlitEffects(),
+		.getter = &AyuSettings::rainlitEffects,
+		.setter = &AyuSettings::setRainlitEffects,
+	});
+	ayu.addSlider({
+		.id = u"ayu/rainlitIntensity"_q,
+		.title = tr::ayu_RainlitIntensity(),
+		.steps = 101,
+		.current = settings->rainlitIntensity(),
+		.onChanged = [](int value) { AyuSettings::getInstance().setRainlitIntensity(value); },
+		.formatLabel = [](int value) { return QString::number(value) + u"%"_q; },
+	});
+	ayu.addSettingToggle({
+		.id = u"ayu/rainlitReducedMotion"_q,
+		.title = tr::ayu_RainlitReducedMotion(),
+		.getter = &AyuSettings::rainlitReducedMotion,
+		.setter = &AyuSettings::setRainlitReducedMotion,
+	});
+	builder.addDividerText(tr::ayu_RainlitEffectsDescription());
+	builder.addSkip();
+	ayu.addSettingToggle({
+		.id = u"ayu/vimNavigation"_q,
+		.title = tr::ayu_VimNavigation(),
+		.getter = &AyuSettings::vimNavigation,
+		.setter = &AyuSettings::setVimNavigation,
+	});
+	builder.addDividerText(tr::ayu_VimNavigationDescription());
+	builder.addSkip();
+
 
 	ayu.addSettingToggle({
 		.id = u"ayu/materialSwitches"_q,

@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "dialogs/dialogs_inner_widget.h"
 
+#include "ayu/ui/frame02.h"
 #include "dialogs/dialogs_three_state_icon.h"
 #include "dialogs/ui/chat_search_empty.h"
 #include "dialogs/ui/chat_search_in.h"
@@ -315,7 +316,8 @@ InnerWidget::InnerWidget(
 	+ st::defaultDialogRow.photoSize
 	+ st::defaultDialogRow.padding.left())
 , _childListShown(std::move(childListShown))
-, _freezeTimer([=] { _shownList->unfreeze(); update(); }) {
+, _freezeTimer([=] { _shownList->unfreeze(); update(); })
+, _evictUserpicsTimer([=] { evictOffscreenUserpics(false); }) {
 	setAttribute(Qt::WA_OpaquePaintEvent, true);
 	setAccessibleName(tr::lng_recent_chats(tr::now));
 
@@ -1041,7 +1043,12 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
 	};
 	const auto fillGuard = gsl::finally([&] {
 		// We translate painter down, but it'll be cropped below rect.
-		p.fillRect(rect(), context.currentBg);
+		if (Ayu::Frame02::Enabled()) {
+			Ayu::Frame02::PaintTimber(p, rect(), Ayu::Frame02::Surface::Sidebar,
+				Ayu::Frame02::MaterialOffset(p));
+		} else {
+			p.fillRect(rect(), context.currentBg);
+		}
 	});
 	const auto paintRow = [&](
 			not_null<Row*> row,
@@ -1325,7 +1332,12 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
 				}
 			}
 		} else {
-			p.fillRect(dialogsClip, currentBg());
+			if (Ayu::Frame02::Enabled()) {
+				Ayu::Frame02::PaintTimber(p, dialogsClip, Ayu::Frame02::Surface::Sidebar,
+					Ayu::Frame02::MaterialOffset(p));
+			} else {
+				p.fillRect(dialogsClip, currentBg());
+			}
 		}
 		if (communityModeShown()) {
 			p.restore();
@@ -1905,13 +1917,18 @@ void InnerWidget::paintPeerSearchResult(
 		not_null<const PeerSearchResult*> result,
 		const Ui::PaintContext &context) {
 	QRect fullRect(0, 0, context.width, st::dialogsRowHeight);
-	p.fillRect(
-		fullRect,
-		(context.active
-			? st::dialogsBgActive
-			: context.selected
-			? st::dialogsBgOver
-			: currentBg()));
+	if (Ayu::Frame02::Enabled()) {
+		Ayu::Frame02::PaintTimber(p, fullRect, Ayu::Frame02::Surface::Sidebar,
+			Ayu::Frame02::MaterialOffset(p));
+		if (context.active || context.selected) {
+			auto lacquer = (context.active ? st::dialogsBgActive : st::dialogsBgOver)->c;
+			lacquer.setAlpha(195);
+			p.fillRect(fullRect, lacquer);
+		}
+	} else {
+		p.fillRect(fullRect, context.active ? st::dialogsBgActive
+			: context.selected ? st::dialogsBgOver : currentBg());
+	}
 	if (!context.active) {
 		result->row.paintRipple(p, 0, 0, context.width);
 	}
@@ -2045,7 +2062,12 @@ void InnerWidget::paintSearchTags(
 	Expects(_searchTags != nullptr);
 
 	const auto height = _searchTags->height();
-	p.fillRect(0, 0, width(), height, currentBg());
+	if (Ayu::Frame02::Enabled()) {
+		Ayu::Frame02::PaintTimber(p, QRect(0, 0, width(), height),
+			Ayu::Frame02::Surface::Sidebar, Ayu::Frame02::MaterialOffset(p));
+	} else {
+		p.fillRect(0, 0, width(), height, currentBg());
+	}
 	const auto top = st::dialogsSearchTagBottom / 2;
 	const auto position = QPoint(_searchTagsLeft, top);
 	_searchTags->paint(p, position, context.now, context.paused);
@@ -4709,6 +4731,9 @@ void InnerWidget::visibleTopBottomUpdated(
 	_visibleTop = visibleTop;
 	_visibleBottom = visibleBottom;
 	preloadRowsData();
+	if (_state == WidgetState::Default) {
+		_evictUserpicsTimer.callOnce(600);
+	}
 	const auto loadTill = _visibleTop
 		+ PreloadHeightsCount * (_visibleBottom - _visibleTop);
 	if (_state == WidgetState::Filtered && loadTill >= peerSearchOffset()) {
@@ -5729,6 +5754,60 @@ bool InnerWidget::chooseCollapsedRow(Qt::KeyboardModifiers modifiers) {
 	return true;
 }
 
+void InnerWidget::evictOffscreenUserpics(bool aggressive) {
+	if (!_shownList || (!aggressive && _state != WidgetState::Default)) {
+		return;
+	}
+	if (!aggressive && _rowsScrollCache.scrolling()) {
+		return;
+	}
+	if (aggressive) {
+		_rowsScrollCache.clear();
+		_cachedRows.clear();
+	}
+	const auto skip = dialogsOffset();
+	const auto pageHeight = std::max(_visibleBottom - _visibleTop, 400);
+	const auto margin = aggressive ? (pageHeight / 2) : (pageHeight * 2);
+	const auto keepFrom = _visibleTop - skip - margin;
+	const auto keepTill = _visibleBottom - skip + margin;
+	const auto canUnloadEntry = aggressive
+		|| (_controller->session().windows().size() <= 1);
+
+	auto keepVideoPeers = base::flat_set<not_null<PeerData*>>();
+	const auto &all = _shownList->all();
+	for (const auto &row : all) {
+		const auto top = row->top();
+		const auto bottom = top + row->height();
+		if (bottom < keepFrom || top > keepTill) {
+			row->clearUserpicView();
+			if (canUnloadEntry) {
+				const auto entry = row->entry();
+				if (!_cachedRows.empty()) {
+					invalidateCachedRow(RowsCacheKey(entry));
+				}
+				entry->chatListPeerBadge().unloadAnimations();
+				if (const auto thread = row->thread()) {
+					thread->lastItemDialogsView().unloadHeavy();
+					thread->cloudDraftTextCache().unloadPersistentAnimation();
+				}
+			}
+		} else if (const auto history = row->history()) {
+			if (!_videoUserpics.empty()) {
+				keepVideoPeers.emplace(history->peer);
+			}
+		}
+	}
+	if (!_videoUserpics.empty()) {
+		for (auto i = _videoUserpics.begin(); i != _videoUserpics.end();) {
+			if (aggressive || !keepVideoPeers.contains(i->first)) {
+				i = _videoUserpics.erase(i);
+			} else {
+				++i;
+			}
+		}
+	}
+}
+
 void InnerWidget::switchToFilter(FilterId filterId) {
 	if (_controller->windowId().type != Window::SeparateType::Primary) {
 		return;
@@ -5746,6 +5825,23 @@ void InnerWidget::switchToFilter(FilterId filterId) {
 		return;
 	}
 	saveChatsFilterScrollState(_filterId);
+	_rowsScrollCache.clear();
+	_cachedRows.clear();
+	if (_shownList) {
+		const auto canUnloadEntry = (_controller->session().windows().size() <= 1);
+		for (const auto &row : _shownList->all()) {
+			row->clearUserpicView();
+			if (canUnloadEntry) {
+				const auto entry = row->entry();
+				entry->chatListPeerBadge().unloadAnimations();
+				if (const auto thread = row->thread()) {
+					thread->lastItemDialogsView().unloadHeavy();
+					thread->cloudDraftTextCache().unloadPersistentAnimation();
+				}
+			}
+		}
+	}
+	_videoUserpics.clear();
 	if (_openedFolder) {
 		_filterId = filterId;
 		refreshShownList();

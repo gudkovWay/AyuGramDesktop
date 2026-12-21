@@ -257,19 +257,22 @@ QImage Location::locationTakeImage() {
 
 void Location::unloadHeavyPart() {
 	_media = nullptr;
+	_imageCache = QImage();
 	if (_userpic) {
 		_userpic->subscribeToUpdates(nullptr);
 		_userpic = nullptr;
 	}
 	if (_live) {
 		_live->previous = QImage();
+		_live->previousCache = QImage();
 	}
 }
 
 bool Location::hasHeavyPart() const {
 	return (_media != nullptr)
+		|| !_imageCache.isNull()
 		|| (_userpic != nullptr)
-		|| (_live && !_live->previous.isNull());
+		|| (_live && (!_live->previous.isNull() || !_live->previousCache.isNull()));
 }
 
 void Location::ensureMediaCreated() const {

@@ -89,6 +89,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_app_config.h"
 #include "main/main_session.h"
 #include "main/main_session_settings.h"
+#include "ayu/features/telegram_mcp_policy.h"
 #include "mainwidget.h"
 #include "iv/editor/iv_editor_session.h"
 #include "iv/iv_rich_message_html_export.h"
@@ -3426,6 +3427,47 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 		}
 	};
 
+	const auto addAiAssistantActions = [&](HistoryItem *target) {
+		if (!target || target->isSponsored() || target->isService()) {
+			return;
+		}
+		const auto peer = target->history()->peer;
+		if (!peer
+			|| peer->isNotificationsUser()
+			|| peerToUser(peer->id) == UserId(Ayu::Mcp::kTelegramServiceUserId)
+			|| peer->id.value == uint64(Ayu::Mcp::kTelegramServiceUserId)
+			|| (!peer->isUser() && !peer->isChat() && !peer->isChannel())) {
+			return;
+		}
+		const auto targetId = target->fullId();
+		_menu->addSeparator(&st::expandedMenuSeparator);
+		_menu->addAction(
+			QStringLiteral("Ask AI about this"),
+			crl::guard(this, [=] {
+				if (const auto resolved = session->data().message(targetId)) {
+					controller->content()->openAiAssistantForMessage(resolved, false, false);
+				}
+			}),
+			&st::menuIconFactcheck);
+		_menu->addAction(
+			QStringLiteral("Draft reply with AI"),
+			crl::guard(this, [=] {
+				if (const auto resolved = session->data().message(targetId)) {
+					controller->content()->openAiAssistantForMessage(resolved, true, false);
+				}
+			}),
+			&st::menuIconEdit);
+		_menu->addAction(
+			QStringLiteral("Summarize from here"),
+			crl::guard(this, [=] {
+				if (const auto resolved = session->data().message(targetId)) {
+					controller->content()->openAiAssistantForMessage(resolved, false, true);
+				}
+			}),
+			&st::menuIconStats);
+		_menu->addSeparator(&st::expandedMenuSeparator);
+	};
+
 	const auto addUnpinSelectedAction = [&] {
 		auto ids = Window::MessagesToUnpin(session, getSelectedItems());
 		if (ids.empty()) {
@@ -3467,6 +3509,7 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 		const auto item = _dragStateItem;
 		const auto itemId = item ? item->fullId() : FullMsgId();
 		addReplyAction(item);
+		addAiAssistantActions(item);
 
 		if (isUponSelected > 0) {
 			const auto selectedText = getSelectedText();
@@ -3634,6 +3677,7 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 		}
 		if (isUponSelected > 0) {
 			addReplyAction(item);
+			addAiAssistantActions(item);
 				const auto selectedText = getSelectedText();
 			if (!hasCopyRestrictionForSelected() && !selectedText.empty()) {
 				_menu->addAction(
@@ -3672,6 +3716,7 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 			addItemActions(item, editItem);
 		} else {
 			addReplyAction(partItemOrLeader);
+			addAiAssistantActions(partItemOrLeader);
 			addTodoListAction(partItemOrLeader);
 			addItemActions(item, albumPartItem);
 			if (item && !isUponSelected) {

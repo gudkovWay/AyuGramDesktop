@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "apiwrap.h"
+#include "ayu/features/omp_bridge.h"
 
 #include "api/api_authorizations.h"
 #include "api/api_attached_stickers.h"
@@ -3407,7 +3408,7 @@ void ApiWrap::requestFeaturedEmoji(TimeId now) {
 	}
 	_featuredEmojiUpdateRequest = request(
 		MTPmessages_GetFeaturedEmojiStickers(
-			MTP_long(Api::CountFeaturedStickersHash(_session)))
+			MTP_long(Api::CountFeaturedEmojiHash(_session)))
 	).done([=](const MTPmessages_FeaturedStickers &result) {
 		_featuredEmojiUpdateRequest = 0;
 		_session->data().stickers().featuredEmojiSetsReceived(result);
@@ -4759,6 +4760,9 @@ void ApiWrap::sendRichMessage(
 void ApiWrap::sendMessage(
 		MessageToSend &&message,
 		std::optional<MsgId> localMessageId) {
+	if (Ayu::Omp::TryHandle(message)) {
+		return;
+	}
 	applyGhostScheduling(message.action, message.textWithTags.text);
 	const auto clearReplyTo = prependPseudoReply(message);
 

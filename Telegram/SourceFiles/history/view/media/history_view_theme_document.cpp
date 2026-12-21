@@ -385,6 +385,7 @@ void ThemeDocument::generateThumbnail() const {
 		finishServiceThumbnail(std::move(image)));
 	_thumbnail.setDevicePixelRatio(style::DevicePixelRatio());
 	_thumbnailGood = 1;
+	_parent->history()->owner().registerHeavyViewPart(_parent);
 }
 
 void ThemeDocument::prepareThumbnailFrom(
@@ -472,11 +473,13 @@ bool ThemeDocument::isReadyForOpen() const {
 }
 
 bool ThemeDocument::hasHeavyPart() const {
-	return (_dataMedia != nullptr);
+	return (_dataMedia != nullptr) || !_thumbnail.isNull();
 }
 
 void ThemeDocument::unloadHeavyPart() {
 	_dataMedia = nullptr;
+	_thumbnail = QPixmap();
+	_thumbnailGood = -1;
 }
 
 ThemeDocumentBox::ThemeDocumentBox(
@@ -798,6 +801,7 @@ void GiftServiceBox::cacheUniqueBackground(int width, int height) {
 			[=] { _parent->repaint(); },
 			Data::CustomEmojiSizeTag::Large);
 		[[maybe_unused]] const auto preload = _patternEmoji->ready();
+		_parent->history()->owner().registerHeavyViewPart(_parent);
 	}
 	const auto inner = QRect(0, 0, width, height);
 	const auto ratio = style::DevicePixelRatio();
@@ -872,13 +876,20 @@ std::unique_ptr<StickerPlayer> GiftServiceBox::stickerTakePlayer(
 }
 
 bool GiftServiceBox::hasHeavyPart() {
-	return (_sticker ? _sticker->hasHeavyPart() : false);
+	return (_sticker ? _sticker->hasHeavyPart() : false)
+		|| (_patternEmoji != nullptr)
+		|| !_backgroundCache.isNull()
+		|| !_patternCache.empty();
 }
 
 void GiftServiceBox::unloadHeavyPart() {
 	if (_sticker) {
 		_sticker->unloadHeavyPart();
 	}
+	_patternEmoji = nullptr;
+	_backgroundCache = QImage();
+	_patternCache.clear();
+	_backroundPatterned = false;
 }
 
 void GiftServiceBox::ensureStickerCreated() const {

@@ -12,6 +12,7 @@
 #include "ayu/ayu_worker.h"
 #include "ayu/features/streamer_mode/streamer_mode.h"
 #include "ayu/ui/ayu_logo.h"
+#include "ayu/ui/frame02.h"
 #include "core/application.h"
 #include "features/filters/filters_cache_controller.h"
 #include "features/translator/ayu_translator.h"
@@ -22,6 +23,7 @@
 #include "window/window_controller.h"
 
 #include <fstream>
+#include <algorithm>
 #include <QApplication>
 
 using json = nlohmann::json;
@@ -518,6 +520,7 @@ void AyuSettings::validate() {
 	validateRange(_messageBubbleRadius, 0, 16, defaults._messageBubbleRadius);
 	validateRange(_wideMultiplier, 0.5, 4.0, defaults._wideMultiplier);
 	validateRange(_avatarCorners, 0, AyuUiSettings::kMaxAvatarCorners, defaults._avatarCorners);
+	validateRange(_rainlitIntensity, 0, 100, defaults._rainlitIntensity);
 
 	const auto embeddedType = _messageShotSettings._embeddedThemeType.current();
 	auto embeddedTypeValid = (embeddedType == -1) || (embeddedType >= 0 && embeddedType <= 3); // from Window::Theme::EmbeddedType::DayBlue to Window::Theme::EmbeddedType::NightGreen
@@ -1069,6 +1072,38 @@ void AyuSettings::setStreamerMode(bool val) {
 	save();
 }
 
+void AyuSettings::setRainlitEffects(bool val) {
+	if (_rainlitEffects.current() == val) return;
+	_rainlitEffects = val;
+	Ayu::Frame02::RefreshEffects();
+	repaintApp();
+	save();
+}
+
+void AyuSettings::setRainlitIntensity(int val) {
+	val = std::clamp(val, 0, 100);
+	if (_rainlitIntensity.current() == val) return;
+	_rainlitIntensity = val;
+	Ayu::Frame02::RefreshEffects();
+	repaintApp();
+	save();
+}
+
+void AyuSettings::setRainlitReducedMotion(bool val) {
+	if (_rainlitReducedMotion.current() == val) return;
+	_rainlitReducedMotion = val;
+	Ayu::Frame02::RefreshEffects();
+	repaintApp();
+	save();
+}
+
+void AyuSettings::setVimNavigation(bool val) {
+	if (_vimNavigation.current() == val) return;
+	_vimNavigation = val;
+	repaintApp();
+	save();
+}
+
 void to_json(nlohmann::json &j, const AyuSettings &s) {
 	auto ghostAccounts = nlohmann::json::object();
 	for (const auto &[key, value] : s._ghostAccounts) {
@@ -1165,6 +1200,10 @@ void to_json(nlohmann::json &j, const AyuSettings &s) {
 		{"avatarCorners", s._avatarCorners.current()},
 		{"singleCornerRadius", s._singleCornerRadius.current()},
 		{"streamerMode", s._streamerMode.current()},
+		{"rainlitEffects", s._rainlitEffects.current()},
+		{"rainlitIntensity", s._rainlitIntensity.current()},
+		{"rainlitReducedMotion", s._rainlitReducedMotion.current()},
+		{"vimNavigation", s._vimNavigation.current()},
 		{"messageShotSettings", s._messageShotSettings}
 	};
 }
@@ -1269,6 +1308,10 @@ void from_json(const nlohmann::json &j, AyuSettings &s) {
 	s._avatarCorners = j.value("avatarCorners", defaults._avatarCorners.current());
 	s._singleCornerRadius = j.value("singleCornerRadius", defaults._singleCornerRadius.current());
 	s._streamerMode = j.value("streamerMode", defaults._streamerMode.current());
+	s._rainlitEffects = j.value("rainlitEffects", defaults._rainlitEffects.current());
+	s._rainlitIntensity = j.value("rainlitIntensity", defaults._rainlitIntensity.current());
+	s._rainlitReducedMotion = j.value("rainlitReducedMotion", defaults._rainlitReducedMotion.current());
+	s._vimNavigation = j.value("vimNavigation", defaults._vimNavigation.current());
 
 	if (j.contains("messageShotSettings") && j["messageShotSettings"].is_object()) {
 		j["messageShotSettings"].get_to(s._messageShotSettings);

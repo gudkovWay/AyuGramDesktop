@@ -18,15 +18,44 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #ifdef __GLIBC__
 #include <malloc.h>
 #endif // __GLIBC__
+#include <dlfcn.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/prctl.h>
+#include <unistd.h>
 
 using namespace gi::repository;
+
+extern "C" {
+__attribute__((visibility("default")))
+const char *malloc_conf =
+	"dirty_decay_ms:1000,muzzy_decay_ms:0,narenas:2,thp:never,background_thread:true";
+}
 
 namespace Platform {
 
 Launcher::Launcher(int argc, char *argv[])
 : Core::Launcher(argc, argv) {
+	const auto nvidiaEgl = getenv("AYU_NVIDIA_EGL");
+	if (nvidiaEgl
+		&& *nvidiaEgl
+		&& strcmp(nvidiaEgl, "0") != 0
+		&& !getenv("__EGL_VENDOR_LIBRARY_FILENAMES")
+		&& access("/dev/nvidiactl", F_OK) == 0
+		&& access("/usr/share/glvnd/egl_vendor.d/10_nvidia.json", R_OK) == 0) {
+		setenv(
+			"__EGL_VENDOR_LIBRARY_FILENAMES",
+			"/usr/share/glvnd/egl_vendor.d/10_nvidia.json",
+			0);
+	}
+	const auto hasJemalloc = (dlsym(RTLD_DEFAULT, "mallctl") != nullptr);
+	if (!hasJemalloc && !getenv("AYU_ALLOW_THP")) {
+		(void)prctl(PR_SET_THP_DISABLE, 1, 0, 0, 0);
+	}
 #ifdef __GLIBC__
-	mallopt(M_ARENA_MAX, 1);
+	if (!hasJemalloc) {
+		mallopt(M_ARENA_MAX, 1);
+	}
 #endif // __GLIBC__
 }
 

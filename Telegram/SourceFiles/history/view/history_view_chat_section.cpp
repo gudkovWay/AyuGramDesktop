@@ -6,6 +6,9 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/history_view_chat_section.h"
+#include "ayu/ui/frame02.h"
+#include "ayu/ui/paper_background.h"
+#include "ui/effects/animations.h"
 
 #include "history/admin_log/history_admin_log_section.h"
 #include "history/view/controls/history_view_top_controls.h"
@@ -506,6 +509,7 @@ ChatWidget::ChatWidget(
 		_scroll.get(),
 		controller->chatStyle(),
 		static_cast<HistoryView::CornerButtonsDelegate*>(this)) {
+	_paperBackground = std::make_unique<Ayu::Frame02::PaperBackground>(this);
 	controller->chatStyle()->paletteChanged(
 	) | rpl::on_next([=] {
 		_scroll->updateBars();
@@ -3889,6 +3893,33 @@ void ChatWidget::doSetInnerFocus() {
 	}
 }
 
+bool ChatWidget::vimNavigationBlocked() const {
+	return bool(_composeSearch) || isChoosingTheme() || _composeControls->isRecording();
+}
+
+QWidget *ChatWidget::vimHistoryTarget() const {
+	return (_inner && !_scroll->isHidden()) ? _inner.get() : nullptr;
+}
+
+QWidget *ChatWidget::vimComposeTarget() const {
+	const auto field = _composeControls->fieldForMention();
+	return (!vimNavigationBlocked() && field && field->isVisible()
+		&& field->isEnabled() && !field->rawTextEdit()->isReadOnly())
+		? field->rawTextEdit().get() : nullptr;
+}
+
+void ChatWidget::vimScroll(int direction) {
+	listScrollTo(_scroll->scrollTop() + direction * st::normalFont->height * 3, true);
+}
+
+void ChatWidget::vimJump(bool toEnd) {
+	if (toEnd) {
+		showAtEnd();
+	} else {
+		showAtStart();
+	}
+}
+
 bool ChatWidget::showInternal(
 		not_null<Window::SectionMemento*> memento,
 		const Window::SectionShow &params) {
@@ -4487,9 +4518,11 @@ bool ChatWidget::contentOverlapped(const QRect &globalRect) {
 
 void ChatWidget::paintEvent(QPaintEvent *e) {
 	if (animatingShow()) {
+		_paperBackground->pause();
 		SectionWidget::paintEvent(e);
 		return;
 	} else if (controller()->contentOverlapped(this, e)) {
+		_paperBackground->pause();
 		return;
 	}
 
@@ -4497,6 +4530,12 @@ void ChatWidget::paintEvent(QPaintEvent *e) {
 	const auto bg = e->rect().intersected(
 		QRect(0, aboveHeight, width(), height() - aboveHeight));
 	SectionWidget::PaintBackground(controller(), _theme.get(), this, bg);
+	{
+		auto p = QPainter(this);
+		p.setClipRect(bg);
+		_paperBackground->paint(p, _scroll->geometry(), Ayu::Frame02::Enabled(),
+			controller()->isGifPausedAtLeastFor(Window::GifPauseReason::Any), anim::Disabled());
+	}
 
 	if (_suggestOptions && !_bottom->isButtonActive()) {
 		auto p = Painter(this);

@@ -176,6 +176,7 @@ public:
 	void refreshHistory(not_null<History*> history);
 
 	[[nodiscard]] not_null<Dialogs::MainList*> chatsList(FilterId filterId);
+	[[nodiscard]] Dialogs::MainList *chatsListLoaded(FilterId filterId) const;
 	void clear();
 
 	const ChatFilter &applyUpdatedPinned(

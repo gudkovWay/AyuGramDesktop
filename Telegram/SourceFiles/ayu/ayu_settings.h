@@ -353,6 +353,10 @@ public:
 	[[nodiscard]] int avatarCorners() const { return _avatarCorners.current(); }
 	[[nodiscard]] bool singleCornerRadius() const { return _singleCornerRadius.current(); }
 	[[nodiscard]] bool streamerMode() const { return _streamerMode.current(); }
+	[[nodiscard]] bool rainlitEffects() const { return _rainlitEffects.current(); }
+	[[nodiscard]] int rainlitIntensity() const { return _rainlitIntensity.current(); }
+	[[nodiscard]] bool rainlitReducedMotion() const { return _rainlitReducedMotion.current(); }
+	[[nodiscard]] bool vimNavigation() const { return _vimNavigation.current(); }
 
 	void setSaveDeletedMessages(bool val);
 	void setSaveMessagesHistory(bool val);
@@ -440,6 +444,10 @@ public:
 	void setAvatarCorners(int val);
 	void setSingleCornerRadius(bool val);
 	void setStreamerMode(bool val);
+	void setRainlitEffects(bool val);
+	void setRainlitIntensity(int val);
+	void setRainlitReducedMotion(bool val);
+	void setVimNavigation(bool val);
 
 	[[nodiscard]] rpl::producer<bool> useGlobalGhostModeValue() const { return _useGlobalGhostMode.value(); }
 	[[nodiscard]] rpl::producer<bool> useGlobalGhostModeChanges() const { return _useGlobalGhostMode.changes(); }
@@ -615,6 +623,8 @@ public:
 	[[nodiscard]] rpl::producer<bool> singleCornerRadiusChanges() const { return _singleCornerRadius.changes(); }
 	[[nodiscard]] rpl::producer<bool> streamerModeValue() const { return _streamerMode.value(); }
 	[[nodiscard]] rpl::producer<bool> streamerModeChanges() const { return _streamerMode.changes(); }
+	[[nodiscard]] rpl::producer<bool> vimNavigationValue() const { return _vimNavigation.value(); }
+	[[nodiscard]] rpl::producer<bool> vimNavigationChanges() const { return _vimNavigation.changes(); }
 
 	friend void to_json(nlohmann::json &j, const AyuSettings &s);
 	friend void from_json(const nlohmann::json &j, AyuSettings &s);
@@ -711,6 +721,10 @@ private:
 	rpl::variable<int> _avatarCorners = 23;
 	rpl::variable<bool> _singleCornerRadius = false;
 	rpl::variable<bool> _streamerMode = false;
+	rpl::variable<bool> _rainlitEffects = true;
+	rpl::variable<int> _rainlitIntensity = 60;
+	rpl::variable<bool> _rainlitReducedMotion = false;
+	rpl::variable<bool> _vimNavigation = false;
 
 	rpl::variable<bool> _useGlobalGhostMode = true;
 	std::map<uint64, std::unique_ptr<GhostModeAccountSettings>> _ghostAccounts;

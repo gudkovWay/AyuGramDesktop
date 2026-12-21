@@ -37,6 +37,14 @@ public:
 	CustomEmojiManager(not_null<Session*> owner);
 	~CustomEmojiManager();
 
+	struct MemoryStats {
+		int instances = 0;
+		int active = 0;
+		int64 bytes = 0; // Resident emoji rasters, not decoder internals.
+	};
+	[[nodiscard]] MemoryStats memoryStats() const;
+	void compactCache(bool aggressive);
+
 	[[nodiscard]] std::unique_ptr<Ui::Text::CustomEmoji> create(
 		QStringView data,
 		Fn<void()> update,

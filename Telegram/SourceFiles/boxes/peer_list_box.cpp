@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "boxes/peer_list_box.h"
 
+#include "ayu/ui/frame02.h"
 #include "boxes/peer_list_section_headers.h"
 #include "boxes/peer_list_section_index.h"
 #include "history/history.h" // chatListNameSortKey.
@@ -1715,7 +1716,12 @@ void PeerListContent::paintEvent(QPaintEvent *e) {
 			}
 		}
 		for (const auto &rect : fill) {
-			p.fillRect(rect, _st.item.button.textBg);
+			if (Ayu::Frame02::Enabled() && &_st == &st::recentPeersList) {
+				Ayu::Frame02::PaintTimber(p, rect, Ayu::Frame02::Surface::Sidebar,
+					Ayu::Frame02::MaterialOffset(p));
+			} else {
+				p.fillRect(rect, _st.item.button.textBg);
+			}
 		}
 	}
 	p.translate(0, rowsTopCached);
@@ -2130,7 +2136,19 @@ void PeerListContent::paintRowContent(
 		}
 	});
 
-	p.fillRect(0, 0, outerWidth, _rowHeight, bg);
+	if (Ayu::Frame02::Enabled() && &_st == &st::recentPeersList) {
+		const auto rect = QRect(0, 0, outerWidth, _rowHeight);
+		Ayu::Frame02::PaintTimber(p, rect, Ayu::Frame02::Surface::Sidebar,
+			Ayu::Frame02::MaterialOffset(p));
+		if (selected || &st == &st::recentPeersItemActive) {
+			auto lacquer = (&st == &st::recentPeersItemActive)
+				? st::dialogsBgActive->c : st::dialogsBgOver->c;
+			lacquer.setAlpha(195);
+			p.fillRect(rect, lacquer);
+		}
+	} else {
+		p.fillRect(0, 0, outerWidth, _rowHeight, bg);
+	}
 	row->paintRipple(p, st, 0, 0, outerWidth);
 	row->paintUserpic(
 		p,

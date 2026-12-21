@@ -22,6 +22,8 @@ namespace HistoryView::Reactions {
 namespace {
 
 constexpr auto kSizeForDownscale = 96;
+constexpr auto kCachedIconsLimit = 16;
+constexpr auto kCachedIconIdle = crl::time(60000);
 constexpr auto kEmojiCacheIndex = 0;
 constexpr auto kHoverScaleDuration = crl::time(200);
 constexpr auto kHoverScale = 1.24;
@@ -76,23 +78,30 @@ void Strip::invalidateMainReactionImage() {
 
 void Strip::applyList(
 		const std::vector<not_null<const Data::Reaction*>> &list,
-		AddedButton button) {
+		AddedButton button,
+		bool mainOnly) {
+	const auto existingCount = _icons.size()
+		- (_button == AddedButton::None ? 0 : 1);
 	if (_button == button
-		&& ranges::equal(
-			ranges::make_subrange(
-				begin(_icons),
-				(begin(_icons)
-					+ _icons.size()
-					- (_button == AddedButton::None ? 0 : 1))),
-			list,
-			ranges::equal_to(),
-			&ReactionIcons::id,
-			&Data::Reaction::id)) {
+		&& existingCount == list.size()
+		&& std::equal(
+			begin(_icons),
+			begin(_icons) + existingCount,
+			begin(list),
+			[](const ReactionIcons &icon, not_null<const Data::Reaction*> reaction) {
+				return icon.id == reaction->id
+					&& icon.appearAnimation == reaction->appearAnimation.get()
+					&& icon.selectAnimation == reaction->selectAnimation.get();
+			})) {
 		return;
 	}
 	const auto selected = _selectedIcon;
 	setSelected(-1);
+	_loadCacheLifetime.destroy();
+	_loadCache.clear();
 	_icons.clear();
+	_visibleFrom = 0;
+	_visibleTill = mainOnly ? std::min(int(list.size()), 1) : int(list.size());
 	for (const auto &reaction : list) {
 		_icons.push_back({
 			.id = reaction->id,
@@ -117,6 +126,14 @@ void Strip::paint(
 		bool hiding) {
 	const auto skip = st::reactionAppearStartSkip;
 	const auto animationRect = clip.marginsRemoved({ 0, skip, 0, skip });
+
+	// The vertical corner picker gets the full allowed list on ordinary
+	// message hover. Decode only the visible rows and a small lead on scroll.
+	if (const auto dy = shift.y(); dy && !hiding && clip.height() > _inner.height()) {
+		const auto first = (clip.top() - position.y() - _inner.y()) / dy;
+		const auto last = (clip.bottom() - position.y() - _inner.y()) / dy;
+		setVisibleRange(std::min(first, last) - 2, std::max(first, last) + 3);
+	}
 
 	PainterHighQualityEnabler hq(p);
 	const auto countTarget = resolveCountTargetMethod(scale);
@@ -240,6 +257,11 @@ int Strip::fillChosenIconGetIndex(ChosenReaction &chosen) const {
 		return -1;
 	}
 	const auto &icon = *i;
+	if (icon.selectAnimation) {
+		// The popup can disappear before the receiver constructs its fly
+		// animation. Refresh the handoff even after a long-open selector.
+		icon.selectAnimation->owner().reactions().preloadAnimationsFor(icon.id);
+	}
 	if (const auto &appear = icon.appear; appear && appear->animating()) {
 		chosen.icon = appear->frame(_st.textFg->c);
 	} else if (const auto &select = icon.select; select && select->valid()) {
@@ -325,6 +347,9 @@ int Strip::computeOverSize() const {
 }
 
 void Strip::clearAppearAnimations(bool mainAppeared) {
+	if (mainAppeared) {
+		setVisibleRange(0, 1);
+	}
 	auto main = mainAppeared;
 	for (auto &icon : _icons) {
 		if (!main) {
@@ -392,6 +417,33 @@ bool Strip::checkIconLoaded(ReactionDocument &entry) const {
 	return true;
 }
 
+void Strip::setVisibleRange(int from, int till) {
+	const auto count = int(_icons.size()) - (_button != AddedButton::None);
+	from = std::clamp(from, 0, count);
+	till = std::clamp(till, from, count);
+	if (from == _visibleFrom && till == _visibleTill) {
+		return;
+	}
+	_visibleFrom = from;
+	_visibleTill = till;
+	for (auto i = 1; i < count; ++i) {
+		if (i >= from && i < till) {
+			continue;
+		}
+		auto &icon = _icons[i];
+		icon.appear = nullptr;
+		icon.select = nullptr;
+		icon.fly = {};
+		icon.appearAnimated = false;
+		icon.selectAnimated = false;
+	}
+	// Keep pending views alive until loadIcons has reacquired those still
+	// needed. Completed icons in the overlap stay in their ReactionIcons.
+	_loadCacheLifetime.destroy();
+	const auto previous = base::take(_loadCache);
+	loadIcons();
+}
+
 void Strip::loadIcons() {
 	const auto load = [&](not_null<DocumentData*> document) {
 		if (const auto i = _loadCache.find(document); i != end(_loadCache)) {
@@ -408,38 +460,43 @@ void Strip::loadIcons() {
 		}
 		return entry.icon;
 	};
-	auto all = true;
-	for (auto &icon : _icons) {
+	for (auto i = 0; i < int(_icons.size()); ++i) {
+		if (i && (i < _visibleFrom || i >= _visibleTill)) {
+			continue;
+		}
+		auto &icon = _icons[i];
+		if (!icon.selectAnimation) {
+			continue;
+		}
+		if (!icon.select) {
+			icon.select = load(icon.selectAnimation);
+		}
 		if (icon.appearAnimation && !icon.appear) {
 			icon.appear = load(icon.appearAnimation);
-			if (!icon.appear) {
-				all = false;
-			}
 		}
-		if (icon.selectAnimation && !icon.select) {
-			icon.select = load(icon.selectAnimation);
-			if (!icon.select) {
-				all = false;
-			}
-		}
-	}
-	if (all && !_icons.empty() && _icons.front().selectAnimation) {
-		auto &data = _icons.front().selectAnimation->owner().reactions();
-		for (const auto &icon : _icons) {
-			data.preloadAnimationsFor(icon.id);
+		if (!icon.fly.first && !icon.fly.second) {
+			auto &data = icon.selectAnimation->owner().reactions();
+			icon.fly = data.acquireAnimationsFor(icon.id);
 		}
 	}
 }
 
 void Strip::checkIcons() {
 	auto all = true;
+	auto changed = false;
 	for (auto &[document, entry] : _loadCache) {
-		if (!checkIconLoaded(entry)) {
+		if (!entry.media) {
+			continue;
+		} else if (checkIconLoaded(entry)) {
+			changed = true;
+		} else {
 			all = false;
 		}
 	}
 	if (all) {
 		_loadCacheLifetime.destroy();
+	}
+	if (changed) {
 		loadIcons();
 		if (_update) {
 			_update();
@@ -449,8 +506,11 @@ void Strip::checkIcons() {
 
 void Strip::resolveMainReactionIcon() {
 	if (_icons.empty() || onlyAddedButton()) {
-		_mainReactionMedia = nullptr;
 		_mainReactionLifetime.destroy();
+		_mainReactionMedia = nullptr;
+		_mainReactionImage = QImage();
+		_mainReactionIcon = nullptr;
+		ranges::fill(_validEmoji, false);
 		return;
 	}
 	const auto main = _icons.front().selectAnimation;
@@ -462,6 +522,10 @@ void Strip::resolveMainReactionIcon() {
 		}
 		return;
 	}
+	_mainReactionLifetime.destroy();
+	_mainReactionImage = QImage();
+	_mainReactionIcon = nullptr;
+	ranges::fill(_validEmoji, false);
 	_mainReactionMedia = main->createMediaView();
 	_mainReactionMedia->checkStickerLarge();
 	if (_mainReactionMedia->loaded()) {
@@ -496,11 +560,9 @@ void Strip::setMainReactionIcon() {
 		waitMainReactionIcon();
 		return;
 	}
-	const auto i = _loadCache.find(_mainReactionMedia->owner());
-	if (i != end(_loadCache) && i->second.icon) {
-		const auto &icon = i->second.icon;
+	if (const auto &icon = _icons.front().select) {
 		if (!icon->frameIndex() && icon->width() == MainReactionSize()) {
-			_mainReactionImage = i->second.icon->frame(_st.textFg->c);
+			_mainReactionImage = icon->frame(_st.textFg->c);
 			return;
 		}
 	}
@@ -574,18 +636,47 @@ Ui::ImageSubrect Strip::validateEmoji(int frameIndex, float64 scale) {
 	return result;
 }
 
+int CachedIconFactory::cacheCount() const {
+	return int(_cache.size());
+}
+
+void CachedIconFactory::compactCache(bool aggressive) {
+	if (aggressive) {
+		_cache.clear();
+		return;
+	}
+	const auto cutoff = crl::now() - kCachedIconIdle;
+	for (auto i = _cache.begin(); i != end(_cache);) {
+		if (i->second.lastUsed <= cutoff) {
+			i = _cache.erase(i);
+		} else {
+			++i;
+		}
+	}
+}
+
 IconFactory CachedIconFactory::createMethod() {
 	return [=](not_null<Data::DocumentMedia*> media, int size) {
 		const auto owned = media->owner()->createMediaView();
+		const auto now = crl::now();
 		const auto i = _cache.find(owned);
-		if (i != end(_cache)) {
-			return i->second;
+		if (i != end(_cache) && i->second.size == size) {
+			i->second.lastUsed = now;
+			return i->second.icon;
 		}
 		auto result = DefaultIconFactory(media, size);
 		if (media->loaded()) {
-			// The factory could unload the media in case its cache
-			// file was removed, don't cache a blank icon in that case.
-			_cache.emplace(owned, result);
+			// Active strips own their icons independently of this warm cache.
+			if (i == end(_cache) && _cache.size() >= kCachedIconsLimit) {
+				auto oldest = _cache.begin();
+				for (auto j = oldest; j != end(_cache); ++j) {
+					if (j->second.lastUsed < oldest->second.lastUsed) {
+						oldest = j;
+					}
+				}
+				_cache.erase(oldest);
+			}
+			_cache.emplace_or_assign(owned, Entry{ result, now, size });
 		}
 		return result;
 	};

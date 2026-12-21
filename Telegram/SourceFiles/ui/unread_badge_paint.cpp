@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "ui/unread_badge_paint.h"
 
+#include "ayu/ui/frame02.h"
+#include "ayu/ui/obsidian_design.h"
 #include "ui/ui_utility.h"
 #include "styles/style_dialogs.h"
 
@@ -180,11 +182,22 @@ QRect PaintUnreadBadge(
 
 	const auto textTop = st.textTop ? st.textTop : (unreadRectHeight - st.font->height) / 2;
 	p.setFont(st.font);
-	p.setPen(st.active
-		? st::dialogsUnreadFgActive
-		: st.selected
-		? st::dialogsUnreadFgOver
-		: st::dialogsUnreadFg);
+	if (Ayu::Frame02::Enabled() && st.muted) {
+		const auto d = Ayu::Obsidian::ActiveDesign();
+		const auto fg = (st.active || st.selected)
+			? d.text.primary
+			: QColor(
+				qRound(d.text.secondary.red() + (d.text.primary.red() - d.text.secondary.red()) * 0.72),
+				qRound(d.text.secondary.green() + (d.text.primary.green() - d.text.secondary.green()) * 0.72),
+				qRound(d.text.secondary.blue() + (d.text.primary.blue() - d.text.secondary.blue()) * 0.72));
+		p.setPen(fg);
+	} else {
+		p.setPen(st.active
+			? st::dialogsUnreadFgActive
+			: st.selected
+			? st::dialogsUnreadFgOver
+			: st::dialogsUnreadFg);
+	}
 	p.drawText(unreadRectLeft + (unreadRectWidth - unreadWidth) / 2, unreadRectTop + textTop + st.font->ascent, text);
 
 	return badge;

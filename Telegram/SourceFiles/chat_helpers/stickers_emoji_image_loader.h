@@ -16,18 +16,12 @@ class EmojiImageLoader {
 public:
 	using UniversalImages = Ui::Emoji::UniversalImages;
 
-	explicit EmojiImageLoader(crl::weak_on_queue<EmojiImageLoader> weak);
-
-	void init(
-		std::shared_ptr<UniversalImages> images,
-		bool largeEnabled);
+	explicit EmojiImageLoader(crl::weak_on_queue<EmojiImageLoader>);
 
 	[[nodiscard]] QImage prepare(EmojiPtr emoji) const;
 	void switchTo(std::shared_ptr<UniversalImages> images);
-	std::shared_ptr<UniversalImages> releaseImages();
 
 private:
-	crl::weak_on_queue<EmojiImageLoader> _weak;
 	std::shared_ptr<UniversalImages> _images;
 
 };

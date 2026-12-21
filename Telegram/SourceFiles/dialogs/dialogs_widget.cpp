@@ -6,6 +6,11 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "dialogs/dialogs_widget.h"
+#include "ayu/ui/frame02.h"
+#include "ayu/ui/frame02_controls.h"
+#include "ayu/ui/obsidian_design.h"
+#include "ayu/ui/vim_navigation.h"
+#include <QVariant>
 
 #include "base/call_delayed.h"
 #include "base/qt/qt_key_modifiers.h"
@@ -465,13 +470,13 @@ Widget::Widget(
 	+ st::defaultDialogRow.padding.left())
 , _searchControls(this)
 , _mainMenu({
-	.toggle = object_ptr<Ui::IconButton>(
-		_searchControls,
-		st::dialogsMenuToggle),
+	.toggle = Ayu::Frame02::MakeKeyButton(
+		_searchControls, st::dialogsMenuToggle, Ayu::Frame02::Glyph::Navigation),
 	.under = object_ptr<MenuUnderButton>(_searchControls),
 })
-, _searchForNarrowLayout(_searchControls, st::dialogsSearchForNarrowFilters)
-, _search(_searchControls, st::dialogsFilter, tr::lng_dlg_filter())
+, _searchForNarrowLayout(Ayu::Frame02::MakeKeyButton(
+	_searchControls, st::dialogsSearchForNarrowFilters, Ayu::Frame02::Glyph::Search))
+, _search(_searchControls, Ayu::Frame02::SearchStyle(), tr::lng_dlg_filter())
 , _chooseFromUser(
 	_searchControls,
 	object_ptr<Ui::IconButton>(this, st::dialogsSearchFrom))
@@ -493,6 +498,70 @@ Widget::Widget(
 , _searchTimer([=] { search(); })
 , _peerSearch(&controller->session(), Api::PeerSearch::Type::WithSponsored)
 , _singleMessageSearch(&controller->session()) {
+	if (Ayu::Frame02::Enabled() && _layout != Layout::Child) {
+		_frame02Settings.create(this);
+		_frame02Settings->setProperty("ayu-vim-indicator", true);
+		_frame02Settings->setFocusPolicy(Qt::StrongFocus);
+		_frame02Settings->setAccessibleName(tr::lng_menu_settings(tr::now));
+		_frame02Settings->setClickedCallback([=] { controller->showSettings(); });
+		const auto motion = new Ayu::Frame02::ButtonMotion(_frame02Settings);
+		_frame02Settings->events() | rpl::filter([](not_null<QEvent*> event) {
+			switch (event->type()) {
+			case QEvent::FocusIn:
+			case QEvent::FocusOut:
+			case QEvent::MouseButtonPress:
+			case QEvent::MouseButtonRelease:
+			case QEvent::KeyPress:
+			case QEvent::KeyRelease: return true;
+			default: return false;
+			}
+		}) | rpl::on_next([=] {
+			_frame02Settings->update();
+		}, _frame02Settings->lifetime());
+		_frame02Settings->paintRequest() | rpl::on_next([=](QRect clip) {
+			auto p = Painter(_frame02Settings);
+			p.setClipRect(clip);
+			const auto area = _frame02Settings->rect();
+			Ayu::Frame02::PaintTimber(p, area, Ayu::Frame02::Surface::Sill,
+				Ayu::Frame02::MaterialOffset(p));
+			const auto keySize = style::ConvertScale(36);
+			Ayu::Frame02::PaintKey(p, style::rtlrect(style::ConvertScale(8),
+				(area.height() - keySize) / 2, keySize, keySize, area.width()),
+				Ayu::Frame02::Glyph::Settings, motion->state());
+			const auto d = Ayu::Obsidian::ActiveDesign();
+			if (area.width() >= style::ConvertScale(120)) {
+				p.setPen(d.text.secondary);
+				p.setFont(st::normalFont);
+				p.drawTextLeft(style::ConvertScale(54),
+					(area.height() - st::normalFont->height) / 2,
+					area.width(), tr::lng_menu_settings(tr::now));
+			}
+			// Single fallback Vim chip ONLY when the left FiltersMenu rail is hidden.
+			if (const auto window = _frame02Settings->window()) {
+				if (window->property("ayu-vim-indicator-owner").toString() != QStringLiteral("rail")) {
+					const auto mode = window->property("ayu-vim-mode").toInt();
+					const auto label = Ayu::VimModeLabel(mode);
+					if (!label.isEmpty() && area.width() >= style::ConvertScale(140)) {
+						const auto chipW = style::ConvertScale(64);
+						const auto chipH = style::ConvertScale(22);
+						const auto chipRect = QRect(
+							area.right() - chipW - style::ConvertScale(10),
+							(area.height() - chipH) / 2,
+							chipW,
+							chipH);
+						Ayu::Frame02::PaintStatusChip(
+							p,
+							chipRect,
+							label,
+							(mode == 2)
+								? Ayu::Frame02::ChipTone::Accent
+								: Ayu::Frame02::ChipTone::Neutral);
+					}
+				}
+			}
+		}, _frame02Settings->lifetime());
+		_frame02Settings->show();
+	}
 	const auto makeChildListShown = [](PeerId peerId, float64 shown) {
 		return InnerWidget::ChildListShown{ peerId, shown };
 	};
@@ -813,6 +882,10 @@ Widget::Widget(
 	style::PaletteChanged(
 	) | rpl::on_next([=] {
 		_scroll->setOverscrollBg(overscrollBg());
+		if (_frame02Settings) {
+			_frame02Settings->setVisible(Ayu::Frame02::Enabled());
+		}
+		updateControlsGeometry();
 	}, lifetime());
 
 	if (_layout != Layout::Child) {
@@ -2739,6 +2812,29 @@ bool Widget::searchHasFocus() const {
 	return _searchHasFocus;
 }
 
+Widget *Widget::vimListTarget(QWidget *focused) {
+	if (_childList && _childList->isVisible()
+		&& (!focused || (focused != this && focused != _inner
+			&& !_inner->isAncestorOf(focused)))) {
+		return _childList->vimListTarget(focused);
+	}
+	return this;
+}
+
+void Widget::vimMove(int direction) {
+	auto event = QKeyEvent(QEvent::KeyPress,
+		direction > 0 ? Qt::Key_Down : Qt::Key_Up, Qt::NoModifier);
+	keyPressEvent(&event);
+}
+
+void Widget::vimEnter() {
+	submit();
+}
+
+void Widget::vimBack() {
+	escape();
+}
+
 Data::Forum *Widget::openedForum() const {
 	return _openedForum;
 }
@@ -4643,7 +4739,12 @@ void Widget::updateControlsGeometry() {
 	if (width() < _narrowWidth) {
 		return;
 	}
-	auto filterAreaTop = 0;
+	const auto frame02TabsAtTop = Ayu::Frame02::Enabled()
+		&& width() >= style::ConvertScale(180)
+		&& !searchActive() && !_searchSuggestionsLocked && !_suggestions
+		&& _chatFilters && _searchState.query.isEmpty() && !_openedForum
+		&& !_searchState.community && !searchInPeer();
+	auto filterAreaTop = frame02TabsAtTop ? _chatFilters->height() : 0;
 
 	const auto ratiow = anim::interpolate(
 		width(),
@@ -4746,6 +4847,11 @@ void Widget::updateControlsGeometry() {
 				buttonHeight);
 		}
 	};
+	if (_frame02Settings) {
+		_frame02Settings->setVisible(Ayu::Frame02::Enabled());
+		_frame02Settings->resize(barw, style::ConvertScale(56));
+		putBottomButton(_frame02Settings);
+	}
 	putBottomButton(_updateTelegram);
 	putBottomButton(_downloadBar);
 	putBottomButton(_loadMoreChats);
@@ -4808,17 +4914,18 @@ void Widget::updateControlsGeometry() {
 		const auto chatFiltersTop = forumReportTop
 			+ (_forumReportBar ? _forumReportBar->bar().height() : 0);
 		if (_chatFilters) {
-			_chatFilters->move(0, chatFiltersTop);
+			_chatFilters->move(0, frame02TabsAtTop ? 0 : chatFiltersTop);
 		}
 		const auto scrollTop = chatFiltersTop
 			+ ((_chatFilters
+				&& !frame02TabsAtTop
 				&& _searchState.query.isEmpty()
 				&& !_openedForum
 				&& !_searchState.community
 				&& !searchInPeer())
 				? (_chatFilters->height() * (1. - narrowRatio))
 				: 0);
-		const auto scrollHeight = height() - scrollTop - bottomSkip;
+		const auto scrollHeight = std::max(0., height() - scrollTop - bottomSkip);
 		const auto wasScrollHeight = _scroll->height();
 		_scroll->setGeometry(0, scrollTop, scrollWidth, scrollHeight);
 		if (_chatsFilterSlideCanvas) {
@@ -4997,7 +5104,12 @@ void Widget::paintEvent(QPaintEvent *e) {
 		_childListShown.current());
 	auto above = QRect(0, 0, width(), _scroll->y());
 	if (above.intersects(r)) {
-		p.fillRect(above.intersected(r), bg);
+		if (Ayu::Frame02::Enabled()) {
+			Ayu::Frame02::PaintTimber(p, above, Ayu::Frame02::Surface::Header,
+				Ayu::Frame02::MaterialOffset(p));
+		} else {
+			p.fillRect(above.intersected(r), bg);
+		}
 	}
 
 	auto belowTop = _scroll->y() + _scroll->height();
@@ -5023,7 +5135,12 @@ void Widget::paintEvent(QPaintEvent *e) {
 
 	auto below = QRect(0, belowTop, width(), height() - belowTop);
 	if (below.intersects(r)) {
-		p.fillRect(below.intersected(r), bg);
+		if (Ayu::Frame02::Enabled()) {
+			Ayu::Frame02::PaintTimber(p, below, Ayu::Frame02::Surface::Sidebar,
+				Ayu::Frame02::MaterialOffset(p));
+		} else {
+			p.fillRect(below.intersected(r), bg);
+		}
 	}
 }
 

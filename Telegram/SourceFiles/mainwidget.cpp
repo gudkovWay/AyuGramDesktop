@@ -6,6 +6,19 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "mainwidget.h"
+#include "ayu/features/telegram_mcp_runtime.h"
+#include "ayu/ui/ai_assistant_dock.h"
+#include "ayu/ui/frame02.h"
+#include "ayu/ui/obsidian_design.h"
+#include "ayu/ayu_settings.h"
+#include "ayu/ui/vim_navigation.h"
+#include <QApplication>
+#include <QKeyEvent>
+#include <QKeySequence>
+#include <QMetaObject>
+#include <QPointer>
+#include <QShortcut>
+#include <QTextEdit>
 
 #include "api/api_updates.h"
 #include "api/api_views.h"
@@ -24,6 +37,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_chat.h"
 #include "data/data_user.h"
 #include "data/data_chat_filters.h"
+#include "data/data_premium_limits.h"
 #include "data/data_file_origin.h"
 #include "data/data_histories.h"
 #include "data/stickers/data_stickers.h"
@@ -52,7 +66,14 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "chat_helpers/message_field.h"
 #include "info/info_memento.h"
 #include "apiwrap.h"
+#include "dialogs/dialogs_indexed_list.h"
+#include "dialogs/dialogs_main_list.h"
+#include "dialogs/dialogs_row.h"
 #include "dialogs/dialogs_widget.h"
+#include "data/data_document.h"
+#include "data/data_media_types.h"
+#include "data/data_photo.h"
+#include "history/history_item.h"
 #include "history/history_widget.h"
 #include "history/history_drag_area.h"
 #include "history/history_item_helpers.h" // GetErrorForSending.
@@ -414,6 +435,238 @@ MainWidget::MainWidget(
 	}, lifetime());
 
 	QCoreApplication::instance()->installEventFilter(this);
+	_vimNavigation = std::make_unique<Ayu::VimNavigation>(this, [this] {
+		auto targets = Ayu::VimNavigation::Targets();
+		const auto dialogs = _dialogs && _dialogs->isVisible()
+			? _dialogs->vimListTarget(QApplication::focusWidget())
+			: nullptr;
+		targets.dialogs = dialogs;
+		targets.defaultDialogs = dialogs ? _dialogs->vimListTarget() : nullptr;
+		targets.preferDialogs = _controller->shownForum().current()
+			&& !_controller->activeChatEntryCurrent().key.topic();
+		targets.blocked = _hider || _showAnimation
+			|| _controller->window().locked() || _controller->isLayerShown();
+		if (dialogs) {
+			targets.moveDialogs = [dialogs](int direction) { dialogs->vimMove(direction); };
+			targets.enterDialogs = [this, dialogs] {
+				const auto guard = QPointer<MainWidget>(this);
+				dialogs->vimEnter();
+				if (guard && _vimNavigation) _vimNavigation->focusHistory();
+			};
+			targets.nextDialogs = [this] {
+				const auto &filters = session().data().chatsFilters();
+				const auto count = std::min(
+					int(filters.list().size()),
+					Data::PremiumLimits(&session()).dialogFiltersCurrent() + 1);
+				auto index = 0;
+				const auto active = _controller->activeChatsFilterCurrent();
+				while (index < count && filters.lookupId(index) != active) ++index;
+				const auto next = Ayu::NextVimFolderIndex(index, count);
+				if (next < 0) return;
+				const auto guard = QPointer<MainWidget>(this);
+				_controller->setActiveChatsFilter(filters.lookupId(next));
+				if (guard && _dialogs) {
+					if (const auto list = _dialogs->vimListTarget()) {
+						list->setFocus(Qt::OtherFocusReason);
+					}
+				}
+			};
+		}
+		targets.back = [this, dialogs] {
+			const auto focused = QApplication::focusWidget();
+			if (dialogs && focused && (focused == dialogs || dialogs->isAncestorOf(focused))) {
+				dialogs->vimBack();
+			} else if (const auto chat = dynamic_cast<HistoryView::ChatWidget*>(_mainSection.get())) {
+				chat->listCancelRequest();
+			} else if (!_mainSection && _history->peer()) {
+				_history->vimBack();
+			}
+		};
+		if (const auto chat = dynamic_cast<HistoryView::ChatWidget*>(_mainSection.get())) {
+			targets.history = chat->vimHistoryTarget();
+			targets.composer = chat->vimComposeTarget();
+			targets.blocked |= chat->vimNavigationBlocked();
+			targets.moveHistory = [chat](int direction) { chat->vimScroll(direction); };
+			targets.jumpHistory = [chat](bool toEnd) { chat->vimJump(toEnd); };
+		} else if (!_mainSection && _history->isVisible() && _history->peer()) {
+			targets.history = _history->vimHistoryTarget();
+			targets.composer = _history->vimComposeTarget();
+			targets.blocked |= _history->vimNavigationBlocked();
+			targets.moveHistory = [this](int direction) { _history->vimScroll(direction); };
+			targets.jumpHistory = [this](bool toEnd) {
+				const auto peerId = _history->peer()->id;
+				if (toEnd) {
+					_history->showHistory(peerId, ShowAtTheEndMsgId);
+					return;
+				}
+				const auto guard = QPointer<MainWidget>(this);
+				const auto owner = QPointer<QWidget>(QApplication::focusWidget());
+				session().api().resolveJumpToDate(
+					_history->history(),
+					QDate(2013, 8, 1),
+					[guard, owner, peerId](not_null<PeerData*> peer, MsgId id) {
+						if (!guard || !id || guard->_mainSection
+							|| !owner || QApplication::focusWidget() != owner
+							|| guard->_controller->window().locked()
+							|| guard->_controller->isLayerShown()
+							|| !guard->_history->peer()
+							|| guard->_history->peer()->id != peerId
+							|| !guard->_vimNavigation->normalMode()) {
+							return;
+						}
+						guard->_history->showHistory(
+							peerId, peer->id == peerId ? id : -id);
+						guard->_vimNavigation->focusHistory();
+					});
+			};
+		}
+		return targets;
+	});
+	AyuSettings::getInstance().vimNavigationValue(
+	) | rpl::on_next([this](bool enabled) {
+		_vimNavigation->setEnabled(enabled);
+	}, lifetime());
+
+	// Local Dictator Telegram MCP runtime + Obsidian Stealth AI Assistant right dock.
+	const auto isSafeAiPeer = [](PeerData *peer) -> bool {
+		return peer
+			&& !peer->isNotificationsUser()
+			&& peerToUser(peer->id) != UserId(Ayu::Mcp::kTelegramServiceUserId)
+			&& peer->id.value != uint64(Ayu::Mcp::kTelegramServiceUserId)
+			&& (peer->isUser() || peer->isChat() || peer->isChannel());
+	};
+	if (isPrimary()) {
+		Ayu::Mcp::Runtime::Instance().attachSession(&controller->session());
+	}
+	_aiDock.create(this);
+	_aiDock->hide();
+	_aiDock->setActiveChatInfoProvider([this, isSafeAiPeer]() -> Ayu::Obsidian::AiAssistantDock::ActiveChatInfo {
+		PeerData *peer = nullptr;
+		if (const auto active = _controller->activeChatCurrent()) {
+			peer = active.peer();
+		}
+		if (!peer && _history) {
+			peer = _history->peer();
+		}
+		if (!isSafeAiPeer(peer)) {
+			return {};
+		}
+		return {
+			.chatId = QString::number(peer->id.value),
+			.chatTitle = peer->name(),
+		};
+	});
+	_aiDock->setJumpToMessageHandler([this, isSafeAiPeer](const QString &chatHint, qint64 messageId) {
+		if (messageId <= 0) {
+			return;
+		}
+		PeerData *targetPeer = nullptr;
+		const auto trimmed = chatHint.trimmed();
+		bool numericOk = false;
+		const auto numericId = trimmed.toULongLong(&numericOk);
+		if (numericOk && numericId > 0) {
+			if (auto *peer = session().data().peerLoaded(PeerId(numericId));
+				isSafeAiPeer(peer)) {
+				targetPeer = peer;
+			}
+		}
+		if (!targetPeer) {
+			if (const auto active = _controller->activeChatCurrent()) {
+				if (auto *p = active.peer();
+					isSafeAiPeer(p)
+					&& (trimmed.isEmpty() || p->name().compare(trimmed, Qt::CaseInsensitive) == 0)) {
+					targetPeer = p;
+				}
+			}
+		}
+		if (!targetPeer && !trimmed.isEmpty()) {
+			for (const auto &row : session().data().chatsList()->indexed()->all()) {
+				const auto history = row->history();
+				if (!history) continue;
+				const auto peer = history->peer;
+				if (!isSafeAiPeer(peer)) continue;
+				if (peer->name().compare(trimmed, Qt::CaseInsensitive) == 0) {
+					targetPeer = peer;
+					break;
+				}
+			}
+		}
+		if (!targetPeer && !trimmed.isEmpty()) {
+			for (const auto &row : session().data().chatsList()->indexed()->all()) {
+				const auto history = row->history();
+				if (!history) continue;
+				const auto peer = history->peer;
+				if (!isSafeAiPeer(peer)) continue;
+				if (peer->name().contains(trimmed, Qt::CaseInsensitive)) {
+					targetPeer = peer;
+					break;
+				}
+			}
+		}
+		if (!targetPeer) {
+			return;
+		}
+		_controller->showPeerHistory(
+			targetPeer->id,
+			Window::SectionShow::Way::ClearStack,
+			MsgId(messageId));
+	});
+	_aiDock->setInsertIntoChatHandler([this](const QString &text) {
+		if (text.trimmed().isEmpty()) {
+			return;
+		}
+		if (const auto chat = dynamic_cast<HistoryView::ChatWidget*>(_mainSection.get())) {
+			if (auto *edit = qobject_cast<QTextEdit*>(chat->vimComposeTarget())) {
+				edit->insertPlainText(text);
+				edit->setFocus(Qt::OtherFocusReason);
+				return;
+			}
+		}
+		if (!_mainSection && _history && _history->peer()) {
+			_history->insertTextAtCursor(text);
+			if (auto *edit = _history->vimComposeTarget()) {
+				edit->setFocus(Qt::OtherFocusReason);
+			}
+		}
+	});
+	_controller->activeChatValue(
+	) | rpl::on_next([this, isSafeAiPeer](Dialogs::Key key) {
+		if (!_aiDock) {
+			return;
+		}
+		auto *peer = key.peer();
+		if (!isSafeAiPeer(peer)) {
+			_aiDock->notifyActiveChatChanged(QString(), QString());
+			return;
+		}
+		_aiDock->notifyActiveChatChanged(
+			QString::number(peer->id.value),
+			peer->name());
+	}, lifetime());
+	QObject::connect(
+		_aiDock.data(),
+		&Ayu::Obsidian::AiAssistantDock::closeRequested,
+		this,
+		[this] { setAiAssistantDockVisible(false); });
+	_aiDockShortcut = new QShortcut(
+		QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_A),
+		this);
+	_aiDockShortcut->setContext(Qt::WindowShortcut);
+	QObject::connect(
+		_aiDockShortcut,
+		&QShortcut::activated,
+		this,
+		[this] { toggleAiAssistantDock(); });
+	const QPointer<MainWidget> dockGuard(this);
+	_obsidianDockListenerId = Ayu::Obsidian::AddDesignChangeListener(
+		[dockGuard](const Ayu::Obsidian::DesignTokens &) {
+			if (!dockGuard) return;
+			QMetaObject::invokeMethod(dockGuard, [dockGuard] {
+				if (dockGuard) {
+					dockGuard->updateControlsGeometry();
+				}
+			}, Qt::QueuedConnection);
+		});
 
 	Media::Player::instance()->tracksFinished(
 	) | rpl::on_next([=](AudioMsgId::Type type) {
@@ -467,9 +720,87 @@ MainWidget::MainWidget(
 }
 
 MainWidget::~MainWidget() {
+	if (_obsidianDockListenerId) {
+		Ayu::Obsidian::RemoveDesignChangeListener(_obsidianDockListenerId);
+		_obsidianDockListenerId = 0;
+	}
+	if (isPrimary()) {
+		Ayu::Mcp::Runtime::Instance().detachSession(&session());
+	}
 	if (_controller->activeChatCurrent()) {
 		session().api().saveCurrentDraftToCloud();
 	}
+}
+
+void MainWidget::toggleAiAssistantDock() {
+	setAiAssistantDockVisible(!_aiDockVisible.current());
+}
+
+void MainWidget::setAiAssistantDockVisible(bool visible) {
+	if (_aiDockVisible.current() == visible) {
+		if (visible && _aiDock) {
+			_aiDock->focusComposer();
+		}
+		return;
+	}
+	_aiDockVisible = visible;
+	if (_aiDock) {
+		_aiDock->setVisible(visible);
+		if (visible) {
+			_aiDock->raise();
+			_aiDock->focusComposer();
+		}
+	}
+	updateControlsGeometry();
+}
+
+void MainWidget::openAiAssistantForMessage(
+		not_null<HistoryItem*> item,
+		bool draftReplyMode,
+		bool summarizeFromHere) {
+	const auto peer = item->history()->peer;
+	if (!peer
+		|| peer->isNotificationsUser()
+		|| peerToUser(peer->id) == UserId(Ayu::Mcp::kTelegramServiceUserId)
+		|| peer->id.value == uint64(Ayu::Mcp::kTelegramServiceUserId)
+		|| (!peer->isUser() && !peer->isChat() && !peer->isChannel())) {
+		return;
+	}
+	QString mediaType = QStringLiteral("none");
+	if (const auto media = item->media()) {
+		if (media->photo()) {
+			mediaType = QStringLiteral("photo");
+		} else if (const auto doc = media->document()) {
+			if (doc->sticker()) {
+				mediaType = QStringLiteral("sticker");
+			} else if (doc->isVideoMessage() || doc->isVideoFile() || doc->isAnimation()) {
+				mediaType = QStringLiteral("video");
+			} else if (doc->isVoiceMessage() || doc->isAudioFile()) {
+				mediaType = QStringLiteral("audio");
+			} else {
+				mediaType = QStringLiteral("document");
+			}
+		}
+	}
+	Ayu::Obsidian::AiAssistantDock::QuotedMessageContext ctx;
+	ctx.chatId = QString::number(peer->id.value);
+	ctx.chatTitle = peer->name();
+	ctx.messageId = item->id.bare;
+	ctx.text = item->originalText().text;
+	ctx.mediaType = mediaType;
+
+	setAiAssistantDockVisible(true);
+	if (_aiDock) {
+		_aiDock->openWithQuotedMessage(ctx, draftReplyMode, summarizeFromHere);
+	}
+}
+
+bool MainWidget::isAiAssistantDockVisible() const {
+	return _aiDockVisible.current();
+}
+
+rpl::producer<bool> MainWidget::aiAssistantDockVisibleValue() const {
+	return _aiDockVisible.value();
 }
 
 Main::Session &MainWidget::session() const {
@@ -1328,6 +1659,11 @@ void MainWidget::setInnerFocus() {
 			widget->setInnerFocus();
 		}
 	};
+	if (_vimNavigation && _vimNavigation->normalMode()
+		&& !(_dialogs && _dialogs->searchHasFocus())
+		&& _vimNavigation->focusHistory()) {
+		return;
+	}
 	if (_dialogs && _dialogs->searchHasFocus()) {
 		setTo(_dialogs);
 	} else if (_hider || !_history->peer()) {
@@ -2751,64 +3087,99 @@ void MainWidget::updateControlsGeometry() {
 			mainSectionGeometry,
 			_contentScrollAddToY);
 		if (_hider) _hider->setGeometry(0, 0, dialogsWidth, height());
+		if (_aiDock) {
+			const auto open = _aiDockVisible.current();
+			_aiDock->setVisible(open);
+			if (open) {
+				const auto desired = style::ConvertScale(
+					Ayu::Obsidian::ActiveDesign().chrome.assistantDockWidthPx);
+				const auto dockW = std::min(width(), std::max(style::ConvertScale(260), desired));
+				_aiDock->setGeometry(width() - dockW, 0, dockW, height());
+				_aiDock->raise();
+			}
+		}
 	} else {
+		const auto aiDockOpen = (_aiDock && _aiDockVisible.current());
+		const auto desiredAiDockWidth = aiDockOpen
+			? style::ConvertScale(Ayu::Obsidian::ActiveDesign().chrome.assistantDockWidthPx)
+			: 0;
+		const auto aiDockWidth = aiDockOpen
+			? std::clamp(
+				desiredAiDockWidth,
+				style::ConvertScale(260),
+				std::max(style::ConvertScale(260), width() - st::columnMinimalWidthMain - dialogsWidth))
+			: 0;
+		if (_aiDock) {
+			_aiDock->setVisible(aiDockOpen);
+			if (aiDockOpen) {
+				_aiDock->setGeometry(width() - aiDockWidth, 0, aiDockWidth, height());
+				_aiDock->raise();
+			}
+		}
+		const auto contentRight = width() - aiDockWidth;
 		auto thirdSectionWidth = _thirdSection ? _thirdColumnWidth : 0;
 		if (_thirdSection) {
 			auto thirdSectionTop = getThirdSectionTop();
 			_thirdSection->setGeometry(
-				width() - thirdSectionWidth,
+				contentRight - thirdSectionWidth,
 				thirdSectionTop,
 				thirdSectionWidth,
 				height() - thirdSectionTop);
 		}
 		const auto shadowTop = _controller->window().verticalShadowTop();
 		const auto shadowHeight = height() - shadowTop;
+		const auto dividerWidth = (Ayu::Frame02::Enabled() && _dialogs)
+			? style::ConvertScale(Ayu::Obsidian::ActiveDesign().borders.widthPx) : 0;
 		if (_dialogs) {
 			accumulate_min(
 				dialogsWidth,
-				width() - st::columnMinimalWidthMain);
+				contentRight - st::columnMinimalWidthMain - dividerWidth
+					- (dividerWidth ? thirdSectionWidth : 0));
 			_dialogs->setGeometryToLeft(0, 0, dialogsWidth, height());
 		}
+		const auto chatLeft = dialogsWidth + dividerWidth;
 		if (_sideShadow) {
 			_sideShadow->setGeometryToLeft(
 				dialogsWidth,
 				shadowTop,
-				st::lineWidth,
+				dividerWidth ? dividerWidth : st::lineWidth,
 				shadowHeight);
+			Ayu::Frame02::InstallDivider(_sideShadow.get());
 		}
 		if (_thirdShadow) {
 			_thirdShadow->setGeometryToLeft(
-				width() - thirdSectionWidth - st::lineWidth,
+				contentRight - thirdSectionWidth - st::lineWidth,
 				shadowTop,
 				st::lineWidth,
 				shadowHeight);
 		}
-		const auto mainSectionWidth = width()
+		const auto mainSectionWidth = contentRight
 			- dialogsWidth
+			- dividerWidth
 			- thirdSectionWidth;
 		if (_callTopBar) {
 			_callTopBar->resizeToWidth(mainSectionWidth);
-			_callTopBar->moveToLeft(dialogsWidth, 0);
+			_callTopBar->moveToLeft(chatLeft, 0);
 		}
 		if (_exportTopBar) {
 			_exportTopBar->resizeToWidth(mainSectionWidth);
-			_exportTopBar->moveToLeft(dialogsWidth, _callTopBarHeight);
+			_exportTopBar->moveToLeft(chatLeft, _callTopBarHeight);
 		}
 		if (_player) {
 			_player->resizeToWidth(mainSectionWidth);
 			_player->moveToLeft(
-				dialogsWidth,
+				chatLeft,
 				_callTopBarHeight + _exportTopBarHeight);
 		}
 		_history->setGeometryWithTopMoved(QRect(
-			dialogsWidth,
+			chatLeft,
 			mainSectionTop,
 			mainSectionWidth,
 			height() - mainSectionTop
 		), _contentScrollAddToY);
 		if (_hider) {
 			_hider->setGeometryToLeft(
-				dialogsWidth,
+				chatLeft,
 				0,
 				mainSectionWidth,
 				height());

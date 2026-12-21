@@ -9,6 +9,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "history/view/media/history_view_file.h"
 #include "base/runtime_composer.h"
+#include "ayu/ui/frame02_paint.h"
+#include "ui/effects/animations.h"
 
 struct HistoryDocumentNamed;
 struct HistoryDocumentThumbed;
@@ -185,6 +187,17 @@ private:
 	std::shared_ptr<rpl::lifetime> _ttlLifetime;
 
 	mutable float64 _voiceHoverProgress = -1;
+	mutable Ayu::Frame02::MotionValue _frame02Hover, _frame02Press, _frame02Pause;
+	mutable Ui::Animations::Basic _frame02Animation{ [this](crl::time now) {
+		if (anim::Disabled()) {
+			_frame02Hover.finish();
+			_frame02Press.finish();
+			_frame02Pause.finish();
+		}
+		repaint();
+		return _frame02Hover.animating(now) || _frame02Press.animating(now)
+			|| _frame02Pause.animating(now);
+	} };
 
 	bool _transcribedRound = false;
 

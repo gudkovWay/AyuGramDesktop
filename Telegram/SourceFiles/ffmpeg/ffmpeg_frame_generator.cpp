@@ -15,6 +15,7 @@ namespace FFmpeg {
 namespace {
 
 constexpr auto kMaxArea = 1920 * 1080 * 4;
+constexpr auto kSmallAnimationSide = 512;
 
 using ::Media::ValidFrameSize;
 
@@ -108,11 +109,15 @@ FrameGenerator::Impl::Impl(const QByteArray &bytes)
 
 	const auto info = _format->streams[_streamId];
 	_rotation = ReadRotationFromMetadata(info);
-	//_aspect = ValidateAspectRatio(info->sample_aspect_ratio);
+	// Keep libvpx's alpha support without a filter worker per small icon.
+	const auto params = info->codecpar;
 	_codec = MakeCodecPointer({
 		.stream = info,
 		.hwAllowed = false,
 		.videoMaxArea = kMaxArea,
+		.singleThread = (params->codec_id == AV_CODEC_ID_VP9)
+			&& (params->width > 0 && params->width <= kSmallAnimationSide)
+			&& (params->height > 0 && params->height <= kSmallAnimationSide),
 	});
 }
 

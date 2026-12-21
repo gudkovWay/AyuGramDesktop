@@ -173,6 +173,7 @@ struct CodecDescriptor {
 	not_null<AVStream*> stream;
 	bool hwAllowed = false;
 	int64_t videoMaxArea = 0;
+	bool singleThread = false;
 };
 [[nodiscard]] CodecPointer MakeCodecPointer(CodecDescriptor descriptor);
 

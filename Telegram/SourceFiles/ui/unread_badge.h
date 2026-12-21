@@ -77,6 +77,7 @@ public:
 		bool paused,
 		QPoint position);
 	void unload();
+	void unloadAnimations();
 
 	[[nodiscard]] bool ready(const BotVerifyDetails *details) const;
 	void set(

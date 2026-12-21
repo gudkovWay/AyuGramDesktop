@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #pragma once
 
 #include "ui/widgets/buttons.h"
+#include "ayu/ui/frame02_controls.h"
 
 #include <memory>
 
@@ -106,6 +107,10 @@ private:
 
 	State _state;
 	QPixmap _contentFrom, _contentTo;
+	Ayu::Frame02::ButtonMotion _frame02Motion;
+	Ayu::Frame02::MotionValue _frame02Change;
+	Ui::Animations::Basic _frame02Animation;
+	Ayu::Frame02::Glyph _frame02From = Ayu::Frame02::Glyph::Send;
 
 	Ui::Animations::Simple _stateChangeAnimation;
 	int _stateChangeFromWidth = 0;

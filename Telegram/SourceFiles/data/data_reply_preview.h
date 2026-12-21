@@ -15,6 +15,7 @@ namespace Data {
 
 class PhotoMedia;
 class DocumentMedia;
+class Session;
 struct FileOrigin;
 
 class ReplyPreview {
@@ -29,7 +30,12 @@ public:
 		bool spoiler);
 	[[nodiscard]] bool loaded(bool spoiler) const;
 
+	void clearMediaViews();
+	static void ClearAllMediaViews(not_null<Session*> owner);
+	[[nodiscard]] static int ActiveMediaViewCount(not_null<const Session*> owner);
+
 private:
+	void syncActiveTracking();
 	void prepare(
 		not_null<Image*> image,
 		Images::Options options,

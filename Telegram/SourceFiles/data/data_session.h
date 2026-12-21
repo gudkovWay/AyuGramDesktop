@@ -493,6 +493,9 @@ public:
 		not_null<HistoryView::ElementDelegate*> delegate,
 		int from,
 		int till);
+	void compactMemory(bool aggressive);
+	void recordStartupDocStep(const char *step);
+	[[nodiscard]] QString memoryStatsJson() const;
 
 	void registerShownSpoiler(not_null<ViewElement*> view);
 	void hideShownSpoilers();
@@ -1207,6 +1210,11 @@ private:
 
 	Storage::DatabasePointer _cache;
 	Storage::DatabasePointer _bigFileCache;
+	int64 _cacheEntries = -1;
+	int64 _cacheBytes = 0;
+	int64 _mediaCacheEntries = -1;
+	int64 _mediaCacheBytes = 0;
+	std::vector<std::pair<QString, int64>> _startupDocSteps;
 
 	TimeId _exportAvailableAt = 0;
 	base::weak_qptr<Ui::BoxContent> _exportSuggestion;

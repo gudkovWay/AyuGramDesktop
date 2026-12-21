@@ -100,6 +100,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/platform/base_platform_info.h"
 #include "base/call_delayed.h"
 #include "settings/sections/settings_premium.h"
+#include "ayu/features/telegram_mcp_policy.h"
+#include "mainwidget.h"
 #include "window/window_peer_menu.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
@@ -1796,6 +1798,43 @@ void FillContextMenuItems(
 		&& Api::WhoReactedExists(item, Api::WhoReactedList::All);
 
 	AddReplyToMessageAction(result, request, list);
+	if (item && !item->isSponsored() && !item->isService()) {
+		const auto peer = item->history()->peer;
+		if (peer
+			&& !peer->isNotificationsUser()
+			&& peerToUser(peer->id) != UserId(Ayu::Mcp::kTelegramServiceUserId)
+			&& peer->id.value != uint64(Ayu::Mcp::kTelegramServiceUserId)
+			&& (peer->isUser() || peer->isChat() || peer->isChannel())) {
+			const auto controller = request.navigation->parentController();
+			const auto targetId = item->fullId();
+			result->addSeparator(&st::expandedMenuSeparator);
+			result->addAction(
+				QStringLiteral("Ask AI about this"),
+				[=] {
+					if (const auto resolved = controller->session().data().message(targetId)) {
+						controller->content()->openAiAssistantForMessage(resolved, false, false);
+					}
+				},
+				&st::menuIconFactcheck);
+			result->addAction(
+				QStringLiteral("Draft reply with AI"),
+				[=] {
+					if (const auto resolved = controller->session().data().message(targetId)) {
+						controller->content()->openAiAssistantForMessage(resolved, true, false);
+					}
+				},
+				&st::menuIconEdit);
+			result->addAction(
+				QStringLiteral("Summarize from here"),
+				[=] {
+					if (const auto resolved = controller->session().data().message(targetId)) {
+						controller->content()->openAiAssistantForMessage(resolved, false, true);
+					}
+				},
+				&st::menuIconStats);
+			result->addSeparator(&st::expandedMenuSeparator);
+		}
+	}
 	if (item) {
 		const auto media = item->media();
 		const auto document = media ? media->document() : nullptr;

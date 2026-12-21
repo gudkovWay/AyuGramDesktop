@@ -35,6 +35,12 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "mainwindow.h"
 #include "base/unixtime.h"
 #include "styles/style_chat_helpers.h"
+#include "ui/widgets/popup_menu.h"
+#include "styles/style_widgets.h"
+#include "ayu/ui/frame02.h"
+#include "ayu/ui/frame02_controls.h"
+#include <QtGui/QScreen>
+#include <QtGui/QPainter>
 
 #include <QtCore/QDateTime>
 #include <QtCore/QLocale>
@@ -487,8 +493,47 @@ rpl::producer<> UiIntegration::forcePopupMenuHideRequests() {
 }
 
 void UiIntegration::preparePopupMenu(not_null<QWidget*> widget) {
+	if (const auto menu = dynamic_cast<Ui::PopupMenu*>(widget.get())) {
+		menu->setAnimationsDisabled(Ayu::Frame02::Enabled()
+			&& !Ayu::Frame02::EffectsAnimate(true, true, anim::Disabled()));
+	}
 	if (AyuSettings::getInstance().streamerMode()) {
 		AyuFeatures::StreamerMode::hideWidgetWindow(widget);
+	}
+}
+
+QRect UiIntegration::popupMenuBounds(not_null<QWidget*> widget) {
+	if (!Ayu::Frame02::Enabled()) return {};
+	auto parent = widget->parentWidget();
+	while (parent && parent->window()->windowType() == Qt::Popup) {
+		parent = parent->window()->parentWidget();
+	}
+	if (!parent) return {};
+	const auto window = parent->window();
+	const auto inset = style::ConvertScale(4);
+	auto bounds = QRect(window->mapToGlobal(QPoint()), window->size())
+		.adjusted(inset, inset, -inset, -inset);
+	if (const auto screen = window->screen()) {
+		bounds = bounds.intersected(screen->availableGeometry());
+	}
+	return bounds;
+}
+
+bool UiIntegration::paintMenuBackground(not_null<QWidget*> widget,
+		QPainter &p, QRect rect, bool selected) {
+	if (!Ayu::Frame02::Enabled()
+		|| !dynamic_cast<Ui::PopupMenu*>(widget->window())) {
+		return false;
+	}
+	Ayu::Frame02::PaintMenuBackground(p, rect,
+		Ayu::Frame02::MenuSelection(widget.get(), selected),
+		Ayu::Frame02::MaterialOffset(p));
+	return true;
+}
+
+void UiIntegration::paintPopupMenuFrame(QPainter &p, QRect rect) {
+	if (Ayu::Frame02::Enabled()) {
+		Ayu::Frame02::PaintMenuFrame(p, rect);
 	}
 }
 

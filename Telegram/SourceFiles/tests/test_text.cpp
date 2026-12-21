@@ -7,9 +7,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "tests/test_main.h"
 
+#include "base/flat_set.h"
 #include "base/invoke_queued.h"
 #include "base/integration.h"
 #include "ui/effects/animations.h"
+#include "ui/effects/spoiler_mess.h"
+#include "ui/emoji_config.h"
+#include "ui/text/custom_emoji_instance.h"
 #include "ui/ui_utility.h"
 #include "ui/style/style_core.h"
 #include "ui/text/text.h"
@@ -354,6 +358,195 @@ bool FormulaLikeObject::readyInDefaultState() {
 	return true;
 }
 
+class LoopTestLoader final : public Ui::CustomEmoji::Loader {
+public:
+	QString entityData() override { return u"loop-test"_q; }
+	void load(Fn<void(LoadResult)> loaded) override {
+		pending = std::move(loaded);
+	}
+	bool loading() override { return !!pending; }
+	void cancel() override { pending = nullptr; }
+	Ui::CustomEmoji::Preview preview() override { return {}; }
+
+	Fn<void(LoadResult)> pending;
+};
+
+void CheckLimitedLoops(bool shared, bool stopOnLast) {
+	using namespace Ui::CustomEmoji;
+	constexpr auto side = 8;
+	auto loader = std::make_unique<LoopTestLoader>();
+	const auto initial = loader.get();
+	auto instance = Instance(
+		Loading(std::move(loader), {}),
+		[](not_null<Instance*>, RepaintRequest) {});
+	auto other = Object(&instance, [] {}, side);
+	auto emoji = Ui::Text::LimitedLoopsEmoji(
+		std::make_unique<Object>(&instance, [] {}, side),
+		12,
+		stopOnLast);
+	const auto ready = emoji.ready();
+	Expects(!ready && initial->loading());
+	Expects(instance.active() && !instance.canDiscard(crl::now()));
+	auto loaded = std::move(initial->pending);
+	auto frame = QImage(side, side, QImage::Format_ARGB32_Premultiplied);
+	auto cache = Cache(side);
+	for (const auto color : { Qt::red, Qt::blue }) {
+		frame.fill(color);
+		cache.add(10, frame);
+	}
+	cache.finish();
+	auto unloaded = (LoopTestLoader*)nullptr;
+	loaded(Cached(u"loop-test"_q, [&]() -> std::unique_ptr<Loader> {
+		auto result = std::make_unique<LoopTestLoader>();
+		unloaded = result.get();
+		return result;
+	}, std::move(cache)));
+	if (shared) {
+		const auto otherReady = other.ready();
+		Expects(otherReady);
+	}
+	auto context = Ui::Text::CustomEmojiPaintContext{
+		.textColor = QColor(Qt::white),
+		.now = 100,
+	};
+	const auto paint = [&] {
+		frame.fill(Qt::transparent);
+		auto p = QPainter(&frame);
+		emoji.paint(p, context);
+		context.now += 10;
+		Expects(!context.internal.finishedLoops);
+	};
+	for (auto i = 0; i != 25; ++i) {
+		paint();
+		Expects(!unloaded);
+	}
+	paint();
+	if (stopOnLast) {
+		Expects(!unloaded && frame.pixelColor(0, 0) == QColor(Qt::blue));
+		return;
+	}
+	Expects(bool(unloaded) == !shared);
+	other.unload();
+	Expects(unloaded && !unloaded->loading());
+	Expects(!instance.active() && !instance.canDiscard(crl::now()));
+	Expects(instance.memoryBytes() == frame.sizeInBytes());
+	emoji.unload();
+	const auto stillReady = emoji.ready() && emoji.readyInDefaultState();
+	paint();
+	Expects(stillReady && !unloaded->loading());
+	Expects(frame.pixelColor(0, 0) == QColor(Qt::red));
+}
+
+void CheckSpoilerMasks() {
+	using Mask = Ui::SpoilerMessCached;
+	// Include all opacity levels and padding at the end of grayscale rows.
+	constexpr auto side = 17;
+	auto image = QImage(side, side, QImage::Format_ARGB32_Premultiplied);
+	for (auto y = 0; y != side; ++y) {
+		for (auto x = 0; x != side; ++x) {
+			const auto a = (y * side + x) & 255;
+			image.setPixel(x, y, qRgba(a, a, a, a));
+		}
+	}
+	const auto original = Mask(image, 1, 33, side);
+	const auto gray = Mask::FromSerialized(original.serialize(), {}, true);
+	Expects(gray && gray->frame(0).image->format() == QImage::Format_Grayscale8);
+	const auto restored = Mask::FromSerialized(gray->serialize());
+	Expects(restored && *restored->frame(0).image == image);
+	for (const auto alpha : { 0, 1, 127, 254, 255 }) {
+		const auto color = QColor(37, 147, 231, alpha);
+		const auto before = Mask(original, color);
+		const auto after = Mask(*gray, color);
+		Expects(*before.frame(0).image == *after.frame(0).image);
+	}
+
+	auto lifetime = rpl::lifetime();
+	Ui::InitSpoilerCache(lifetime);
+	auto cache = Ui::Text::SpoilerMessCache(1);
+	const auto red = QColor(Qt::red);
+	const auto first = *cache.lookup(red)->frame(0).image;
+	const auto blue = *cache.lookup(QColor(Qt::blue))->frame(0).image;
+	Expects(first != blue);
+	cache.reset();
+	const auto again = cache.lookup(red);
+	Expects(*again->frame(0).image == first);
+}
+
+void CheckEmojiLifetime() {
+	using namespace Ui::CustomEmoji;
+	auto instance = std::make_unique<Instance>(
+		Loading(std::make_unique<LoopTestLoader>(), {}),
+		[](not_null<Instance*>, RepaintRequest) {});
+	{
+		auto object = Object(instance.get(), [] {}, 8);
+		Expects(!instance->active() && !instance->canDiscard(crl::now()));
+		const auto ready = object.ready();
+		Expects(!ready && instance->active());
+		object.unload();
+		Expects(!instance->active() && !instance->canDiscard(crl::now()));
+	}
+	{
+		const auto repaint = base::make_weak(instance.get());
+		Expects(repaint && !instance->canDiscard(crl::now()));
+	}
+	Expects(!instance->canDiscard(crl::now() - 60000));
+	Expects(instance->canDiscard(crl::now()));
+
+	auto object = Object(instance.get(), [] {}, 8);
+	instance.reset();
+	Expects(!object.ready() && object.entityData().isEmpty());
+}
+
+void CheckEmojiFrames() {
+	using Cache = Ui::CustomEmoji::Cache;
+	constexpr auto side = 8;
+	auto frame = QImage(side, side, QImage::Format_ARGB32_Premultiplied);
+	for (const auto count : { 1, 17, 180, 181 }) {
+		auto cache = Cache(side);
+		cache.reserve(count);
+		Expects(cache.memoryBytes() == 0);
+		for (auto i = 0; i != count; ++i) {
+			frame.fill(QColor(i, 0, 0));
+			cache.add(40, frame);
+			Expects(cache.memoryBytes() == ((i / 16) + 1) * 16 * frame.sizeInBytes());
+		}
+		cache.finish();
+		const auto data = cache.serialize();
+		const auto restored = Cache::FromSerialized(data, side);
+		if (count > 180) {
+			Expects(!restored);
+			continue;
+		}
+		Expects(restored && restored->frames() == count);
+		Expects(restored->memoryBytes() == cache.memoryBytes());
+		const auto last = restored->frame(count - 1);
+		Expects(last.image->copy(last.source) == frame);
+	}
+
+	const auto emoji = Ui::Emoji::Find(u"\u2615"_q);
+	Expects(emoji != nullptr);
+	const auto source = std::make_shared<Ui::Emoji::UniversalImages>(0);
+	const auto native = source->image(emoji, 72);
+	Expects(native.size() == QSize(72, 72));
+	Expects(source->image(emoji, 36) == native.scaled(
+		36, 36, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
+
+	const auto large = Ui::Emoji::GetSizeLarge();
+	const auto lastIndex = Ui::Emoji::internal::FullCount() - 1;
+	for (const auto index : { lastIndex, 0, lastIndex }) {
+		const auto item = Ui::Emoji::internal::ByIndex(index);
+		auto actual = QImage(large, large, QImage::Format_ARGB32_Premultiplied);
+		actual.setDevicePixelRatio(style::DevicePixelRatio());
+		actual.fill(Qt::transparent);
+		{
+			auto painter = QPainter(&actual);
+			Ui::Emoji::Draw(painter, item, large, 0, 0);
+		}
+		actual.setDevicePixelRatio(1);
+		Expects(actual == Ui::Emoji::SourceImages()->image(item, large));
+	}
+}
+
 } // namespace
 
 QString name() {
@@ -361,6 +554,12 @@ QString name() {
 }
 
 void test(not_null<Ui::RpWindow*>, not_null<Ui::RpWidget*> body) {
+	CheckSpoilerMasks();
+	CheckEmojiFrames();
+	CheckEmojiLifetime();
+	CheckLimitedLoops(false, false);
+	CheckLimitedLoops(true, false);
+	CheckLimitedLoops(false, true);
 	const auto formulaEntityData =
 		u"iv-markdown:inline-text-object;formula;copy;tex"_q;
 	const auto formulaReplacementText = u"$\\frac{a}{b}$"_q;

@@ -1154,23 +1154,23 @@ messageMarkdownAudioTitleStyle: TextStyle(messageMarkdownBodyStyle) {
 messageMarkdownAudioSubtitleStyle: TextStyle(messageMarkdownDetailsSummaryStyle) {
 }
 messageMarkdownBlockSkips: MarkdownBlockSkips {
-	paragraph: 4px;
-	heading: 10px;
-	code: 8px;
-	rule: 8px;
-	quote: 8px;
-	displayMath: 8px;
-	table: 8px;
-	photo: 8px;
-	video: 8px;
-	audio: 8px;
-	map: 8px;
-	channel: 6px;
-	groupedMedia: 8px;
+	paragraph: 9px;
+	heading: 14px;
+	code: 10px;
+	rule: 10px;
+	quote: 10px;
+	displayMath: 10px;
+	table: 12px;
+	photo: 12px;
+	video: 10px;
+	audio: 10px;
+	map: 10px;
+	channel: 8px;
+	groupedMedia: 10px;
 	relatedArticle: 0px;
-	embedPost: 8px;
-	placeholder: 8px;
-	buttonRow: 8px;
+	embedPost: 10px;
+	placeholder: 10px;
+	buttonRow: 10px;
 }
 messageMarkdownQuoteBgOpacity: 0.12;
 messageMarkdownDetailsIcon: icon{{ "history_down_arrow", msgInDateFg }};
@@ -1246,7 +1246,7 @@ messageMarkdownRule: MarkdownRule(defaultMarkdownRule) {
 	fg: msgInDateFg;
 }
 messageMarkdownTable: MarkdownTable(defaultMarkdownTable) {
-	cellPadding: margins(6px, 8px, 6px, 8px);
+	cellPadding: margins(8px, 8px, 8px, 8px);
 	borderFg: msgInReplyBarColor;
 	headerBg: msgInReplyBarColor;
 	headerBgOpacity: messageMarkdownQuoteBgOpacity;
@@ -1271,8 +1271,8 @@ messageMarkdownDisplayMath: MarkdownDisplayMath(defaultMarkdownDisplayMath) {
 	overflowFg: msgInDateFg;
 }
 messageMarkdownDetails: MarkdownDetails(defaultMarkdownDetails) {
-	headerPadding: margins(4px, 11px, 4px, 11px);
-	bodyPadding: margins(4px, 11px, 6px, 11px);
+	headerPadding: margins(8px, 10px, 8px, 10px);
+	bodyPadding: margins(8px, 10px, 8px, 10px);
 	bodyBg: msgInBg;
 	summaryFg: historyTextInFg;
 	radius: 8px;

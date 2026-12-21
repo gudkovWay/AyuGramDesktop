@@ -1075,6 +1075,14 @@ void TabbedSelector::hideFinished() {
 	_slideAnimation.reset();
 }
 
+void TabbedSelector::clearHeavyData() {
+	for (auto &tab : _tabs) {
+		if (const auto inner = tab.widget()) {
+			inner->clearHeavyCache();
+		}
+	}
+}
+
 void TabbedSelector::showStarted() {
 	if (hasStickersTab()) {
 		session().api().updateStickers();

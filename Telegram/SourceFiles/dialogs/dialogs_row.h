@@ -73,6 +73,9 @@ public:
 	[[nodiscard]] Ui::PeerUserpicView &userpicView() const {
 		return _userpic;
 	}
+	void clearUserpicView() const {
+		_userpic = {};
+	}
 
 private:
 	mutable Ui::PeerUserpicView _userpic;

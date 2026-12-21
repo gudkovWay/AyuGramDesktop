@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "ui/chat/chat_theme.h"
+#include "ayu/ui/frame02.h"
 
 #include "ui/color_contrast.h"
 #include "ui/emoji_config.h"
@@ -541,6 +542,13 @@ void ChatTheme::setBubblesBackground(QImage image) {
 		//_repaintBackgroundRequests.fire({});
 		return;
 	}
+	if (Ayu::Frame02::Enabled()) {
+		++_bubblesCacheGeneration;
+		_bubblesCachingRequest = {};
+		_bubblesBackground = {};
+		_bubblesBackgroundPattern = nullptr;
+		return;
+	}
 	_bubblesBackground = CacheBackground({
 		.background = {
 			.prepared = _bubblesBackgroundPrepared,
@@ -574,9 +582,25 @@ ChatPaintContext ChatTheme::preparePaintContext(
 		bool paused) {
 	const auto size = viewport.size();
 	const auto now = crl::now();
-	if (!_bubblesBackgroundPrepared.isNull()
+	const auto frame02 = Ayu::Frame02::Enabled();
+	if (frame02) {
+		if (_cacheBubblesTimer) {
+			_cacheBubblesTimer->cancel();
+		}
+		if (_bubblesCachingRequest
+			|| !_bubblesBackground.pixmap.isNull()
+			|| !_bubblesBackground.area.isEmpty()
+			|| _bubblesBackgroundPattern) {
+			++_bubblesCacheGeneration;
+			_bubblesCachingRequest = {};
+			_bubblesBackground = {};
+			_bubblesBackgroundPattern = nullptr;
+		}
+	} else if (!_bubblesBackgroundPrepared.isNull()
 		&& !size.isEmpty()
-		&& _bubblesBackground.area != size) {
+		&& (_bubblesBackground.area != size
+			|| _bubblesBackground.pixmap.isNull()
+			|| !_bubblesBackgroundPattern)) {
 		if (!_cacheBubblesTimer) {
 			_cacheBubblesTimer.emplace([=] { cacheBubbles(); });
 		}
@@ -590,7 +614,8 @@ ChatPaintContext ChatTheme::preparePaintContext(
 	}
 	return {
 		.st = st,
-		.bubblesPattern = _bubblesBackgroundPattern.get(),
+		.bubblesPattern = frame02
+			? nullptr : _bubblesBackgroundPattern.get(),
 		.viewport = viewport,
 		.area = area,
 		.clip = clip,
@@ -789,8 +814,11 @@ void ChatTheme::cacheBubbles() {
 }
 
 void ChatTheme::cacheBubblesNow() {
+	if (Ayu::Frame02::Enabled()) {
+		return;
+	}
 	if (!_bubblesCachingRequest) {
-		if (const auto request = cacheBackgroundRequest(
+		if (const auto request = cacheBubblesRequest(
 				_cacheBubblesArea)) {
 			cacheBubblesAsync(request);
 		}
@@ -800,21 +828,41 @@ void ChatTheme::cacheBubblesNow() {
 void ChatTheme::cacheBubblesAsync(
 		const CacheBackgroundRequest &request) {
 	_bubblesCachingRequest = request;
+	const auto generation = ++_bubblesCacheGeneration;
 	const auto weak = base::make_weak(this);
 	crl::async([=] {
 		if (!weak) {
 			return;
 		}
 		crl::on_main(weak, [=, result = CacheBackground(request)]() mutable {
-			if (const auto request = cacheBubblesRequest(
+			if (generation != _bubblesCacheGeneration) {
+				return;
+			}
+			if (Ayu::Frame02::Enabled()) {
+				++_bubblesCacheGeneration;
+				_bubblesCachingRequest = {};
+				_bubblesBackground = {};
+				_bubblesBackgroundPattern = nullptr;
+				return;
+			}
+			if (const auto expected = cacheBubblesRequest(
 					_cacheBubblesArea)) {
-				if (_bubblesCachingRequest != request) {
-					cacheBubblesAsync(request);
+				if (_bubblesCachingRequest != expected) {
+					cacheBubblesAsync(expected);
 				} else {
 					_bubblesCachingRequest = {};
 					_bubblesBackground = std::move(result);
+					if (!_bubblesBackgroundPattern) {
+						const auto use = _palette
+							? _palette.get()
+							: style::main_palette::get().get();
+						_bubblesBackgroundPattern = PrepareBubblePattern(use);
+						FinishBubblePatternOnMain(
+							_bubblesBackgroundPattern.get());
+					}
 					_bubblesBackgroundPattern->pixmap
 						= _bubblesBackground.pixmap;
+					_repaintBackgroundRequests.fire({});
 				}
 			}
 		});

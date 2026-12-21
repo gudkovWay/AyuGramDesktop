@@ -487,7 +487,9 @@ CodecPointer MakeCodecPointer(CodecDescriptor descriptor) {
 		context->max_pixels = MaxPixelsForAreaLimit(
 			descriptor.videoMaxArea);
 	}
-	if (OptionFFmpegMultiThread.value()) {
+	if (descriptor.singleThread) {
+		context->thread_count = 1;
+	} else if (OptionFFmpegMultiThread.value()) {
 		av_opt_set_int(
 			context,
 			"threads",

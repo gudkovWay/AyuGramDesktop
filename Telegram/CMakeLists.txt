@@ -131,6 +131,20 @@ set(ayugram_files
         ayu/utils/rc_manager.h
         ayu/ui/ayu_logo.cpp
         ayu/ui/ayu_logo.h
+        ayu/ui/frame02.cpp
+        ayu/ui/frame02.h
+        ayu/ui/frame02_paint.cpp
+        ayu/ui/frame02_paint.h
+        ayu/ui/frame02_controls.cpp
+        ayu/ui/frame02_controls.h
+        ayu/ui/ai_assistant_dock.cpp
+        ayu/ui/ai_assistant_dock.h
+        ayu/ui/obsidian_design.cpp
+        ayu/ui/obsidian_design.h
+        ayu/ui/vim_navigation.cpp
+        ayu/ui/vim_navigation.h
+        ayu/ui/paper_background.cpp
+        ayu/ui/paper_background.h
         ayu/ui/toasts.cpp
         ayu/ui/toasts.h
         ayu/ui/ayu_userpic.cpp
@@ -247,6 +261,19 @@ set(ayugram_files
         ayu/features/filters/filters_cache_controller.h
         ayu/features/filters/filters_utils.cpp
         ayu/features/filters/filters_utils.h
+        ayu/features/omp_bridge.cpp
+        ayu/features/omp_bridge.h
+        ayu/features/omp_protocol.cpp
+        ayu/features/omp_protocol.h
+        ayu/features/telegram_mcp_design_adapter.h
+        ayu/features/telegram_mcp_policy.cpp
+        ayu/features/telegram_mcp_policy.h
+        ayu/features/telegram_mcp_protocol.cpp
+        ayu/features/telegram_mcp_protocol.h
+        ayu/features/telegram_mcp_runtime.cpp
+        ayu/features/telegram_mcp_runtime.h
+        ayu/features/telegram_mcp_server.cpp
+        ayu/features/telegram_mcp_server.h
         ayu/data/messages_storage.cpp
         ayu/data/messages_storage.h
         ayu/data/entities.h
@@ -262,6 +289,14 @@ if (NOT DESKTOP_APP_DISABLE_SWIFT6)
 endif()
 
 target_precompile_headers(Telegram PRIVATE $<$<COMPILE_LANGUAGE:CXX,OBJCXX>:${src_loc}/stdafx.h>)
+add_custom_command(TARGET Telegram POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:Telegram>/omp-bridge"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_SOURCE_DIR}/tools/omp_bridge/bridge.py"
+        "${CMAKE_SOURCE_DIR}/tools/omp_bridge/transcribe.mjs"
+        "$<TARGET_FILE_DIR:Telegram>/omp-bridge"
+    VERBATIM
+)
 nice_target_sources(Telegram ${src_loc}
 PRIVATE
     ${style_files}
@@ -2380,6 +2415,7 @@ endif()
 nice_target_sources(Telegram ${res_loc}
 PRIVATE
     qrc/ayu/ayu.qrc
+    qrc/ayu/frame02.qrc
 
     qrc/emoji_1.qrc
     qrc/emoji_2.qrc
@@ -2799,11 +2835,24 @@ elseif (build_winstore)
 endif()
 
 if (LINUX AND DESKTOP_APP_USE_PACKAGED)
+    find_library(AYU_JEMALLOC_LIB jemalloc)
+    if (AYU_JEMALLOC_LIB)
+        target_link_libraries(Telegram PRIVATE
+            -Wl,--no-as-needed
+            ${AYU_JEMALLOC_LIB}
+            -Wl,--as-needed
+        )
+    endif()
+    target_link_options(Telegram PRIVATE -Wl,-z,pack-relative-relocs)
     include(GNUInstallDirs)
     configure_file("../lib/xdg/com.ayugram.desktop.service" "${CMAKE_CURRENT_BINARY_DIR}/com.ayugram.desktop.service" @ONLY)
     configure_file("../lib/xdg/com.ayugram.desktop.metainfo.xml" "${CMAKE_CURRENT_BINARY_DIR}/com.ayugram.desktop.metainfo.xml" @ONLY)
     generate_appstream_changelog(Telegram "${CMAKE_SOURCE_DIR}/changelog.txt" "${CMAKE_CURRENT_BINARY_DIR}/com.ayugram.desktop.metainfo.xml")
     install(TARGETS Telegram RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}" BUNDLE DESTINATION "${CMAKE_INSTALL_BINDIR}")
+    install(FILES
+        "${CMAKE_SOURCE_DIR}/tools/omp_bridge/bridge.py"
+        "${CMAKE_SOURCE_DIR}/tools/omp_bridge/transcribe.mjs"
+        DESTINATION "${CMAKE_INSTALL_BINDIR}/omp-bridge")
     install(FILES "Resources/art/icon16.png" DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/icons/hicolor/16x16/apps" RENAME "com.ayugram.desktop.png")
     install(FILES "Resources/art/icon16@2x.png" DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/icons/hicolor/16x16@2/apps" RENAME "com.ayugram.desktop.png")
     install(FILES "Resources/art/icon32.png" DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/icons/hicolor/32x32/apps" RENAME "com.ayugram.desktop.png")

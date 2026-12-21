@@ -16,6 +16,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 // AyuGram includes
 #include "ayu/ayu_settings.h"
+#include "ayu/ui/frame02.h"
+#include "ayu/ui/obsidian_design.h"
+
+#include <QPainterPath>
+#include <algorithm>
 
 
 namespace Ui {
@@ -97,7 +102,7 @@ void PaintBubbleGeneric(
 	}
 
 	const auto &settings = AyuSettings::getInstance();
-	if (settings.removeMessageTail()) {
+	if (settings.removeMessageTail() || Ayu::Frame02::Enabled()) {
 		if (bottomWithTailLeft == Corner::Tail) {
 			bottomWithTailLeft = Corner::Large;
 		}
@@ -283,32 +288,156 @@ void PaintPatternBubble(QPainter &p, const SimpleBubble &args) {
 	p.setOpacity(wasOpacity);
 }
 
+void PaintObsidianBubbleHairline(QPainter &p, const SimpleBubble &args) {
+	const auto rect = args.geometry;
+	if (rect.width() < 4 || rect.height() < 4) {
+		return;
+	}
+	const auto d = Ayu::Obsidian::ActiveDesign();
+	const auto accent = d.accent.resolved;
+	const auto blend = [](const QColor &a, const QColor &b, qreal t) {
+		t = std::clamp(t, 0.0, 1.0);
+		return QColor(
+			qRound(a.red() + (b.red() - a.red()) * t),
+			qRound(a.green() + (b.green() - a.green()) * t),
+			qRound(a.blue() + (b.blue() - a.blue()) * t),
+			qRound(a.alpha() + (b.alpha() - a.alpha()) * t));
+	};
+	QColor borderColor;
+	if (args.selected) {
+		borderColor = accent;
+		borderColor.setAlphaF(0.62);
+	} else if (args.outbg) {
+		borderColor = blend(d.borders.def, accent, 0.16);
+	} else {
+		borderColor = blend(d.borders.subtle, d.borders.def, 0.55);
+	}
+
+	const auto small = qreal(BubbleRadiusSmall());
+	const auto large = qreal(BubbleRadiusLarge());
+	const auto maxR = std::min(rect.width(), rect.height()) / 2.0;
+	const auto rad = [&](Corner c) -> qreal {
+		if (c == Corner::Large || c == Corner::Tail) {
+			return std::min(large, maxR);
+		}
+		if (c == Corner::Small) {
+			return std::min(small, maxR);
+		}
+		return 0.0;
+	};
+	const auto hasTop = (args.rounding.topLeft != Corner::None
+		|| args.rounding.topRight != Corner::None);
+	const auto hasBottom = (args.rounding.bottomLeft != Corner::None
+		|| args.rounding.bottomRight != Corner::None);
+	const auto tl = rad(args.rounding.topLeft);
+	const auto tr = rad(args.rounding.topRight);
+	const auto br = rad(args.rounding.bottomRight);
+	const auto bl = rad(args.rounding.bottomLeft);
+
+	const auto f = QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5);
+	const auto l = f.left();
+	const auto t = f.top();
+	const auto r = f.right();
+	const auto b = f.bottom();
+
+	p.save();
+	p.setRenderHint(QPainter::Antialiasing, true);
+	p.setBrush(Qt::NoBrush);
+	p.setPen(QPen(borderColor, d.borders.widthPx));
+
+	if (hasTop && hasBottom) {
+		QPainterPath path;
+		path.moveTo(l + tl, t);
+		path.lineTo(r - tr, t);
+		if (tr > 0.0) {
+			path.arcTo(QRectF(r - 2 * tr, t, 2 * tr, 2 * tr), 90, -90);
+		}
+		path.lineTo(r, b - br);
+		if (br > 0.0) {
+			path.arcTo(QRectF(r - 2 * br, b - 2 * br, 2 * br, 2 * br), 0, -90);
+		}
+		path.lineTo(l + bl, b);
+		if (bl > 0.0) {
+			path.arcTo(QRectF(l, b - 2 * bl, 2 * bl, 2 * bl), -90, -90);
+		}
+		path.lineTo(l, t + tl);
+		if (tl > 0.0) {
+			path.arcTo(QRectF(l, t, 2 * tl, 2 * tl), 180, -90);
+		}
+		path.closeSubpath();
+		p.drawPath(path);
+	} else {
+		// Partial slice of a ComplexBubble: stroke only outer edges, never interior cut seams.
+		QPainterPath path;
+		if (hasTop) {
+			path.moveTo(l, b);
+			path.lineTo(l, t + tl);
+			if (tl > 0.0) {
+				path.arcTo(QRectF(l, t, 2 * tl, 2 * tl), 180, -90);
+			}
+			path.lineTo(r - tr, t);
+			if (tr > 0.0) {
+				path.arcTo(QRectF(r - 2 * tr, t, 2 * tr, 2 * tr), 90, -90);
+			}
+			path.lineTo(r, b);
+			p.drawPath(path);
+		} else if (hasBottom) {
+			path.moveTo(r, t);
+			path.lineTo(r, b - br);
+			if (br > 0.0) {
+				path.arcTo(QRectF(r - 2 * br, b - 2 * br, 2 * br, 2 * br), 0, -90);
+			}
+			path.lineTo(l + bl, b);
+			if (bl > 0.0) {
+				path.arcTo(QRectF(l, b - 2 * bl, 2 * bl, 2 * bl), -90, -90);
+			}
+			path.lineTo(l, t);
+			p.drawPath(path);
+		} else {
+			p.drawLine(QPointF(l, t), QPointF(l, b));
+			p.drawLine(QPointF(r, t), QPointF(r, b));
+		}
+	}
+	p.restore();
+}
+
 void PaintSolidBubble(QPainter &p, const SimpleBubble &args) {
 	const auto &st = args.st->messageStyle(args.outbg, args.selected);
 	const auto &bg = st.msgBg;
-	const auto sh = (args.rounding.bottomRight == Corner::None)
+	const auto obsidian = Ayu::Frame02::Enabled();
+	auto effectiveArgs = args;
+	if (obsidian) {
+		// Suppress legacy 2px overhanging bottom drop-shadow so inter-bubble gap is clean bg.0.
+		effectiveArgs.shadowed = false;
+	}
+	const auto sh = (effectiveArgs.rounding.bottomRight == Corner::None)
 		? nullptr
 		: &st.msgShadow;
-	const auto &tail = (args.rounding.bottomRight == Corner::Tail)
+	const auto &tail = (effectiveArgs.rounding.bottomRight == Corner::Tail)
 		? st.tailRight
 		: st.tailLeft;
-	const auto tailShift = (args.rounding.bottomRight == Corner::Tail)
+	const auto tailShift = (effectiveArgs.rounding.bottomRight == Corner::Tail)
 		? QPoint(0, tail.height())
 		: QPoint(tail.width(), tail.height());
 
-	PaintBubbleGeneric(args, [&](const QRect &rect) {
+	PaintBubbleGeneric(effectiveArgs, [&](const QRect &rect) {
 		p.fillRect(rect, bg);
 	}, [&](const QRect &rect) {
-		p.fillRect(rect, *sh);
+		if (sh) {
+			p.fillRect(rect, *sh);
+		}
 	}, [&](int x, int y, int index, Corner size) {
 		auto &corners = (size == Corner::Large)
 			? st.msgBgCornersLarge
 			: st.msgBgCornersSmall;
 		p.drawPixmap(x, y, corners.p[index]);
 	}, [&](const QPoint &bottomPosition) {
-		tail.paint(p, bottomPosition - tailShift, args.outerWidth);
+		tail.paint(p, bottomPosition - tailShift, effectiveArgs.outerWidth);
 		return tail.width();
 	});
+	if (obsidian) {
+		PaintObsidianBubbleHairline(p, effectiveArgs);
+	}
 }
 
 } // namespace

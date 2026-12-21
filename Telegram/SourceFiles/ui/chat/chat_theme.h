@@ -230,6 +230,7 @@ private:
 	CachedBackground _bubblesBackground;
 	QImage _bubblesBackgroundPrepared;
 	CacheBackgroundRequest _bubblesCachingRequest;
+	uint64 _bubblesCacheGeneration = 0;
 	QSize _cacheBubblesArea;
 	crl::time _lastBubblesAreaChangeTime = 0;
 	std::optional<base::Timer> _cacheBubblesTimer;

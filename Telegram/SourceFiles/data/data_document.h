@@ -389,6 +389,11 @@ private:
 
 	void refreshPossibleCoverThumbnail();
 
+	struct WebData {
+		QString url;
+		WebFileLocation location;
+	};
+
 	const not_null<Data::Session*> _owner;
 
 	int _videoPreloadPrefix = 0;
@@ -396,14 +401,13 @@ private:
 	int32 _dc = 0;
 	uint64 _access = 0;
 	QByteArray _fileReference;
-	QString _url;
 	QString _filename;
 	QString _mimeString;
-	WebFileLocation _urlLocation;
+	std::unique_ptr<WebData> _web;
 
 	QByteArray _inlineThumbnailBytes;
 	Data::CloudFile _thumbnail;
-	Data::CloudFile _videoThumbnail;
+	std::unique_ptr<Data::CloudFile> _videoThumbnail;
 	std::unique_ptr<Data::ReplyPreview> _replyPreview;
 	std::weak_ptr<Data::DocumentMedia> _media;
 	PhotoData *_goodThumbnailPhoto = nullptr;

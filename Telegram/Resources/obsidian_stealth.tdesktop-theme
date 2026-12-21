@@ -1,0 +1,468 @@
+// OBSIDIAN STEALTH v1: canonical graphite + 1px hairline + live OKLCH accent palette.
+windowBg: #0e1014; // bg.1
+windowFg: #f0f2f5; // text.primary
+windowBgOver: #14171d; // bg.2
+windowBgRipple: #1b1f27; // bg.3
+windowFgOver: #f0f2f5; // text.primary
+windowSubTextFg: #8b93a1; // text.secondary
+windowSubTextFgOver: #f0f2f5; // text.primary
+windowBoldFg: #f0f2f5; // text.primary
+windowBoldFgOver: #f0f2f5; // text.primary
+windowBgActive: #e99ddb; // accent.primary
+windowFgActive: #0a0b0d; // bg.0 contrast on accent fill
+windowActiveTextFg: #e99ddb; // accent.primary
+windowShadowFg: #1c1f26; // border.subtle 1px hairline
+windowShadowFgFallback: #1c1f26; // border.subtle
+shadowFg: #00000000; // zero drop shadows
+slideFadeOutBg: #0a0b0d80; // bg.0 dim
+slideFadeOutShadowFg: #00000000; // zero drop shadows
+imageBg: #0a0b0d; // bg.0
+imageBgTransparent: #f0f2f5; // text.primary
+activeButtonBg: #1b1f27; // bg.3
+activeButtonBgOver: #262a34; // border.default hover
+activeButtonBgRipple: #e99ddb1f; // accent.wash
+activeButtonFg: #f0f2f5; // text.primary
+activeButtonFgOver: #f0f2f5; // text.primary
+activeButtonSecondaryFg: #b8c0ce; // readable count on bg.3
+activeButtonSecondaryFgOver: #f0f2f5; // text.primary
+activeLineFg: #e99ddb; // accent.primary focus line
+activeLineFgError: #e05d64; // status.err
+lightButtonBg: #14171d; // bg.2
+lightButtonBgOver: #1b1f27; // bg.3
+lightButtonBgRipple: #262a34; // border.default
+lightButtonFg: #f0f2f5; // text.primary
+lightButtonFgOver: #e99ddb; // accent.primary
+attentionButtonFg: #e05d64; // status.err
+attentionButtonFgOver: #e05d64; // status.err
+attentionButtonBgOver: #e05d6414; // status.err 8% fill
+attentionButtonBgRipple: #e05d6429; // status.err 16% ripple
+outlineButtonBg: #0e1014; // bg.1
+outlineButtonBgOver: #14171d; // bg.2
+outlineButtonOutlineFg: #262a34; // border.default
+outlineButtonBgRipple: #1b1f27; // bg.3
+menuBg: #0e1014; // bg.1
+menuBgOver: #1b1f27; // bg.3
+menuBgRipple: #262a34; // border.default
+menuIconFg: #8b93a1; // text.secondary
+menuIconFgOver: #f0f2f5; // text.primary
+menuSubmenuArrowFg: #8b93a1; // text.secondary
+menuFgDisabled: #565e6b; // text.muted
+menuSeparatorFg: #1c1f26; // border.subtle
+scrollBarBg: #7c859440; // status.neutral translucent
+scrollBarBgOver: #8b93a173; // text.secondary hover
+scrollBg: #00000000; // invisible track
+scrollBgOver: #1c1f2640; // subtle track on hover
+smallCloseIconFg: #565e6b; // text.muted
+smallCloseIconFgOver: #f0f2f5; // text.primary
+radialFg: #e99ddb; // accent.primary
+radialBg: #0a0b0d80; // bg.0 dim
+placeholderFg: #565e6b; // text.muted
+placeholderFgActive: #8b93a1; // text.secondary
+inputBorderFg: #262a34; // border.default
+filterInputBorderFg: #262a34; // border.default
+filterInputInactiveBg: #14171d; // bg.2
+checkboxFg: #565e6b; // text.muted
+sliderBgInactive: #262a34; // border.default
+sliderBgActive: #e99ddb; // accent.primary
+tooltipBg: #14171d; // bg.2
+tooltipFg: #f0f2f5; // text.primary
+tooltipBorderFg: #262a34; // border.default
+titleShadow: #1c1f26; // border.subtle 1px hairline
+titleBg: #0e1014; // bg.1
+titleBgActive: #0e1014; // bg.1
+titleButtonBg: #0e1014; // bg.1
+titleButtonFg: #8b93a1; // text.secondary
+titleButtonBgOver: #1b1f27; // bg.3
+titleButtonFgOver: #f0f2f5; // text.primary
+titleButtonBgActive: #0e1014; // bg.1
+titleButtonFgActive: #8b93a1; // text.secondary
+titleButtonBgActiveOver: #1b1f27; // bg.3
+titleButtonFgActiveOver: #f0f2f5; // text.primary
+titleButtonCloseBg: #0e1014; // bg.1
+titleButtonCloseFg: #8b93a1; // text.secondary
+titleButtonCloseBgOver: #e05d6424; // status.err wash
+titleButtonCloseFgOver: #e05d64; // status.err
+titleButtonCloseBgActive: #0e1014; // bg.1
+titleButtonCloseFgActive: #8b93a1; // text.secondary
+titleButtonCloseBgActiveOver: #e05d6424; // status.err wash
+titleButtonCloseFgActiveOver: #e05d64; // status.err
+titleFg: #8b93a1; // text.secondary
+titleFgActive: #f0f2f5; // text.primary
+trayCounterBg: #e05d64; // status.err
+trayCounterBgMute: #7c8594; // status.neutral
+trayCounterFg: #f0f2f5; // text.primary
+trayCounterBgMacInvert: #f0f2f5; // text.primary
+trayCounterFgMacInvert: #0a0b0d01; // bg.0
+layerBg: #0a0b0da6; // bg.0 backdrop
+cancelIconFg: #8b93a1; // text.secondary
+cancelIconFgOver: #f0f2f5; // text.primary
+boxBg: #0e1014; // bg.1
+boxTextFg: #f0f2f5; // text.primary
+boxTextFgGood: #3fb97c; // status.ok
+boxTextFgError: #e05d64; // status.err
+boxTitleFg: #f0f2f5; // text.primary
+boxSearchBg: #14171d; // bg.2
+boxTitleAdditionalFg: #8b93a1; // text.secondary
+boxTitleCloseFg: #8b93a1; // text.secondary
+boxTitleCloseFgOver: #f0f2f5; // text.primary
+membersAboutLimitFg: #565e6b; // text.muted
+contactsBg: #0e1014; // bg.1
+contactsBgOver: #14171d; // bg.2
+contactsNameFg: #f0f2f5; // text.primary
+contactsStatusFg: #8b93a1; // text.secondary
+contactsStatusFgOver: #8b93a1; // text.secondary
+contactsStatusFgOnline: #3fb97c; // status.ok
+photoCropFadeBg: #0a0b0da6; // bg.0 backdrop
+photoCropPointFg: #f0f2f57f; // text.primary translucent
+callArrowFg: #3fb97c; // status.ok
+callArrowMissedFg: #e05d64; // status.err
+introBg: #0a0b0d; // bg.0
+introTitleFg: #f0f2f5; // text.primary
+introDescriptionFg: #8b93a1; // text.secondary
+introErrorFg: #e05d64; // status.err
+introCoverTopBg: #0e1014; // bg.1
+introCoverBottomBg: #0a0b0d; // bg.0
+introCoverIconsFg: #262a34; // border.default
+introCoverPlaneTrace: #262a34; // border.default
+introCoverPlaneInner: #8b93a1; // text.secondary
+introCoverPlaneOuter: #565e6b; // text.muted
+introCoverPlaneTop: #f0f2f5; // text.primary
+dialogsMenuIconFg: #8b93a1; // text.secondary
+dialogsMenuIconFgOver: #f0f2f5; // text.primary
+dialogsBg: #0e1014; // bg.1
+dialogsNameFg: #f0f2f5; // text.primary
+dialogsChatIconFg: #8b93a1; // text.secondary
+dialogsDateFg: #788190; // readable metadata tone
+dialogsTextFg: #8b93a1; // text.secondary
+dialogsTextFgService: #e99ddb; // accent.primary
+dialogsDraftFg: #e5b567; // status.ask
+dialogsVerifiedIconBg: #3fb97c; // status.ok
+dialogsVerifiedIconFg: #0a0b0d; // bg.0
+dialogsSendingIconFg: #565e6b; // text.muted
+dialogsSentIconFg: #3fb97c; // status.ok
+dialogsUnreadBg: #e99ddb; // accent.primary
+dialogsUnreadBgMuted: #262a34; // border.default
+dialogsUnreadFg: #0a0b0d; // bg.0 contrast on accent
+dialogsBgOver: #14171d; // bg.2
+dialogsOnlineBadgeFg: #3fb97c; // status.ok
+dialogsNameFgOver: #f0f2f5; // text.primary
+dialogsChatIconFgOver: #f0f2f5; // text.primary
+dialogsDateFgOver: #8b93a1; // text.secondary
+dialogsTextFgOver: #8b93a1; // text.secondary
+dialogsTextFgServiceOver: #e99ddb; // accent.primary
+dialogsDraftFgOver: #e5b567; // status.ask
+dialogsVerifiedIconBgOver: #3fb97c; // status.ok
+dialogsVerifiedIconFgOver: #0a0b0d; // bg.0
+dialogsSendingIconFgOver: #8b93a1; // text.secondary
+dialogsSentIconFgOver: #3fb97c; // status.ok
+dialogsUnreadBgOver: #e99ddb; // accent.primary
+dialogsUnreadBgMutedOver: #353b47; // hover muted badge
+dialogsUnreadFgOver: #0a0b0d; // bg.0
+dialogsBgActive: #1b1f27; // bg.3
+dialogsNameFgActive: #f0f2f5; // text.primary
+dialogsChatIconFgActive: #f0f2f5; // text.primary
+dialogsDateFgActive: #8b93a1; // text.secondary
+dialogsTextFgActive: #f0f2f5; // text.primary
+dialogsTextFgServiceActive: #e99ddb; // accent.primary
+dialogsDraftFgActive: #e5b567; // status.ask
+dialogsVerifiedIconBgActive: #3fb97c; // status.ok
+dialogsVerifiedIconFgActive: #0a0b0d; // bg.0
+dialogsSendingIconFgActive: #8b93a1; // text.secondary
+dialogsSentIconFgActive: #3fb97c; // status.ok
+dialogsUnreadBgActive: #e99ddb; // accent.primary
+dialogsUnreadBgMutedActive: #262a34; // border.default
+dialogsUnreadFgActive: #0a0b0d; // bg.0
+dialogsOnlineBadgeFgActive: #3fb97c; // status.ok
+dialogsRippleBg: #1b1f2740; // bg.3 ripple
+dialogsRippleBgActive: #e99ddb1f; // accent.wash
+dialogsForwardBg: #1b1f27; // bg.3
+dialogsForwardFg: #f0f2f5; // text.primary
+searchedBarBg: #0e1014; // bg.1
+searchedBarFg: #8b93a1; // text.secondary
+topBarBg: #0e1014; // bg.1
+emojiPanBg: #0e1014; // bg.1
+emojiPanCategories: #0e1014; // bg.1
+emojiPanHeaderFg: #8b93a1; // text.secondary
+emojiPanHeaderBg: #0e1014f2; // bg.1
+stickerPanDeleteBg: #0a0b0dcc; // bg.0
+stickerPanDeleteFg: #f0f2f5; // text.primary
+stickerPreviewBg: #0a0b0db0; // bg.0
+historyTextInFg: #f0f2f5; // text.primary
+historyTextInFgSelected: #f0f2f5; // text.primary
+historyTextOutFg: #f0f2f5; // text.primary
+historyTextOutFgSelected: #f0f2f5; // text.primary
+historyLinkInFg: #e99ddb; // accent.primary
+historyLinkInFgSelected: #f0f2f5; // text.primary
+historyLinkOutFg: #e99ddb; // accent.primary
+historyLinkOutFgSelected: #f0f2f5; // text.primary
+historyFileNameInFg: #f0f2f5; // text.primary
+historyFileNameInFgSelected: #f0f2f5; // text.primary
+historyFileNameOutFg: #f0f2f5; // text.primary
+historyFileNameOutFgSelected: #f0f2f5; // text.primary
+historyOutIconFg: #3fb97c; // status.ok
+historyOutIconFgSelected: #f0f2f5; // text.primary
+historyIconFgInverted: #f0f2f5e5; // text.primary
+historySendingOutIconFg: #565e6b; // text.muted
+historySendingInIconFg: #565e6b; // text.muted
+historySendingInvertedIconFg: #f0f2f5c8; // text.primary
+historyCallArrowInFg: #3fb97c; // status.ok
+historyCallArrowInFgSelected: #f0f2f5; // text.primary
+historyCallArrowMissedInFg: #e05d64; // status.err
+historyCallArrowMissedInFgSelected: #f0f2f5; // text.primary
+historyCallArrowOutFg: #f0f2f5; // text.primary
+historyCallArrowOutFgSelected: #f0f2f5; // text.primary
+historyUnreadBarBg: #14171d; // bg.2
+historyUnreadBarBorder: #1c1f26; // border.subtle
+historyUnreadBarFg: #e99ddb; // accent.primary
+historyForwardChooseBg: #0a0b0d80; // bg.0
+historyForwardChooseFg: #f0f2f5; // text.primary
+historyPeer1NameFg: #e05d64; // status.err muted peer
+historyPeer1NameFgSelected: #f0f2f5; // text.primary
+historyPeer1UserpicBg: #3d1e23; // obsidian rose
+historyPeer2NameFg: #3fb97c; // status.ok muted peer
+historyPeer2NameFgSelected: #f0f2f5; // text.primary
+historyPeer2UserpicBg: #1a3629; // obsidian emerald
+historyPeer3NameFg: #e5b567; // status.ask muted peer
+historyPeer3NameFgSelected: #f0f2f5; // text.primary
+historyPeer3UserpicBg: #3c301c; // obsidian amber
+historyPeer4NameFg: #e99ddb; // accent.primary muted peer
+historyPeer4NameFgSelected: #f0f2f5; // text.primary
+historyPeer4UserpicBg: #382336; // obsidian lavender
+historyPeer5NameFg: #8b93a1; // text.secondary muted peer
+historyPeer5NameFgSelected: #f0f2f5; // text.primary
+historyPeer5UserpicBg: #262a34; // obsidian slate
+historyPeer6NameFg: #d68cc8; // soft mauve peer
+historyPeer6NameFgSelected: #f0f2f5; // text.primary
+historyPeer6UserpicBg: #352132; // obsidian mauve
+historyPeer7NameFg: #6ec49a; // soft sage peer
+historyPeer7NameFgSelected: #f0f2f5; // text.primary
+historyPeer7UserpicBg: #1e362c; // obsidian sage
+historyPeer8NameFg: #d9a45b; // soft ochre peer
+historyPeer8NameFgSelected: #f0f2f5; // text.primary
+historyPeer8UserpicBg: #382b1a; // obsidian ochre
+historyPeerUserpicFg: #f0f2f5; // text.primary
+historyPeer1UserpicBg2: #2c161a; // obsidian rose 2
+historyPeer2UserpicBg2: #13281e; // obsidian emerald 2
+historyPeer3UserpicBg2: #2c2315; // obsidian amber 2
+historyPeer4UserpicBg2: #291a28; // obsidian lavender 2
+historyPeer5UserpicBg2: #1b1f27; // bg.3
+historyPeer6UserpicBg2: #261824; // obsidian mauve 2
+historyPeer7UserpicBg2: #162720; // obsidian sage 2
+historyPeer8UserpicBg2: #281f13; // obsidian ochre 2
+historyPeerSavedMessagesBg2: #291a28; // obsidian lavender 2
+historyScrollBarBg: #7c85944d; // status.neutral
+historyScrollBarBgOver: #8b93a180; // text.secondary
+historyScrollBg: #00000000; // clean canvas
+historyScrollBgOver: #1c1f2640; // border.subtle
+msgInBg: #14171d; // bg.2 incoming bubble
+msgInBgSelected: #29222d; // accent-washed selected incoming
+msgOutBg: #1b1f27; // bg.3 outgoing bubble
+msgOutBgSelected: #332939; // accent-washed selected outgoing
+msgSelectOverlay: #e99ddb38; // accent selection wash
+msgStickerOverlay: #e99ddb40; // accent sticker selection wash
+msgInServiceFg: #8b93a1; // text.secondary
+msgInServiceFgSelected: #f0f2f5; // text.primary
+msgOutServiceFg: #8b93a1; // text.secondary
+msgOutServiceFgSelected: #f0f2f5; // text.primary
+msgInShadow: #1c1f26; // border.subtle 1px hairline
+msgInShadowSelected: #262a34; // border.default
+msgOutShadow: #262a34; // border.default 1px hairline
+msgOutShadowSelected: #e99ddb66; // accent focus hairline
+msgInDateFg: #788190; // readable metadata tone
+msgInDateFgSelected: #8b93a1; // text.secondary
+msgOutDateFg: #788190; // readable metadata tone
+msgOutDateFgSelected: #8b93a1; // text.secondary
+msgServiceFg: #8b93a1; // text.secondary
+msgServiceBg: #14171d; // bg.2
+msgServiceBgSelected: #1b1f27; // bg.3
+msgInReplyBarColor: #e99ddb; // accent.primary 2px left bar
+msgInReplyBarSelColor: #f0f2f5; // text.primary
+msgOutReplyBarColor: #e99ddb; // accent.primary 2px left bar
+msgOutReplyBarSelColor: #f0f2f5; // text.primary
+msgImgReplyBarColor: #e99ddb; // accent.primary
+msgInMonoFg: #edd4eb; // accent-tinted inline code
+msgOutMonoFg: #edd4eb; // accent-tinted inline code
+msgInMonoFgSelected: #e99ddb; // accent.primary
+msgOutMonoFgSelected: #e99ddb; // accent.primary
+msgDateImgFg: #f0f2f5; // text.primary
+msgDateImgBg: #0a0b0d99; // bg.0
+msgDateImgBgOver: #0a0b0dcc; // bg.0
+msgDateImgBgSelected: #1b1f27cc; // bg.3
+msgFileThumbLinkInFg: #e99ddb; // accent.primary
+msgFileThumbLinkInFgSelected: #f0f2f5; // text.primary
+msgFileThumbLinkOutFg: #e99ddb; // accent.primary
+msgFileThumbLinkOutFgSelected: #f0f2f5; // text.primary
+msgFileInBg: #1b1f27; // bg.3
+msgFileInBgOver: #262a34; // border.default
+msgFileInBgSelected: #e99ddb; // accent.primary
+msgFileOutBg: #262a34; // border.default
+msgFileOutBgOver: #e99ddb33; // accent wash
+msgFileOutBgSelected: #e99ddb; // accent.primary
+msgFile1Bg: #262a34; // border.default neutral file
+msgFile1BgDark: #1b1f27; // bg.3
+msgFile1BgOver: #e99ddb33; // accent wash
+msgFile1BgSelected: #f0f2f5; // text.primary
+msgFile2Bg: #3fb97c; // status.ok file
+msgFile2BgDark: #1a3629; // dark ok
+msgFile2BgOver: #264d3b; // ok hover
+msgFile2BgSelected: #264d3b; // ok selected
+msgFile3Bg: #e05d64; // status.err file
+msgFile3BgDark: #3d1e23; // dark err
+msgFile3BgOver: #54282f; // err hover
+msgFile3BgSelected: #54282f; // err selected
+msgFile4Bg: #e5b567; // status.ask file
+msgFile4BgDark: #3c301c; // dark ask
+msgFile4BgOver: #524126; // ask hover
+msgFile4BgSelected: #524126; // ask selected
+historyFileInIconFg: #f0f2f5; // text.primary
+historyFileInIconFgSelected: #0a0b0d; // bg.0
+historyFileInRadialFg: #e99ddb; // accent.primary
+historyFileInRadialFgSelected: #0a0b0d; // bg.0
+historyFileOutIconFg: #f0f2f5; // text.primary
+historyFileOutIconFgSelected: #0a0b0d; // bg.0
+historyFileOutRadialFg: #e99ddb; // accent.primary
+historyFileOutRadialFgSelected: #0a0b0d; // bg.0
+historyFileThumbIconFg: #f0f2f5; // text.primary
+historyFileThumbIconFgSelected: #f0f2f5; // text.primary
+historyFileThumbRadialFg: #e99ddb; // accent.primary
+historyFileThumbRadialFgSelected: #f0f2f5; // text.primary
+historyVideoMessageProgressFg: #e99ddb; // accent.primary
+msgWaveformInActive: #e99ddb; // accent.primary
+msgWaveformInActiveSelected: #f0f2f5; // text.primary
+msgWaveformInInactive: #565e6b; // text.muted
+msgWaveformInInactiveSelected: #8b93a1; // text.secondary
+msgWaveformOutActive: #e99ddb; // accent.primary
+msgWaveformOutActiveSelected: #f0f2f5; // text.primary
+msgWaveformOutInactive: #565e6b; // text.muted
+msgWaveformOutInactiveSelected: #8b93a1; // text.secondary
+msgBotKbOverBgAdd: #1b1f2780; // bg.3 hover
+msgBotKbIconFg: #8b93a1; // text.secondary
+msgBotKbRippleBg: #e99ddb1f; // accent.wash
+mediaInFg: #788190; // readable metadata tone
+mediaInFgSelected: #8b93a1; // text.secondary
+mediaOutFg: #788190; // readable metadata tone
+mediaOutFgSelected: #8b93a1; // text.secondary
+youtubePlayIconBg: #e05d64cc; // status.err
+youtubePlayIconFg: #f0f2f5; // text.primary
+videoPlayIconBg: #0a0b0d99; // bg.0
+videoPlayIconFg: #f0f2f5; // text.primary
+toastBg: #14171df2; // bg.2
+toastFg: #f0f2f5; // text.primary
+reportSpamBg: #14171d; // bg.2
+reportSpamFg: #f0f2f5; // text.primary
+historyToDownBg: #14171d; // bg.2
+historyToDownBgOver: #1b1f27; // bg.3
+historyToDownBgRipple: #262a34; // border.default
+historyToDownFg: #8b93a1; // text.secondary
+historyToDownFgOver: #f0f2f5; // text.primary
+historyToDownShadow: #00000000; // zero drop shadows
+historyComposeAreaBg: #121419; // UnifiedComposer surface
+historyComposeAreaFg: #f0f2f5; // text.primary
+historyComposeAreaFgService: #8b93a1; // text.secondary
+historyComposeIconFg: #8b93a1; // text.secondary
+historyComposeIconFgOver: #f0f2f5; // text.primary
+historySendIconFg: #e99ddb; // accent.primary
+historySendIconFgOver: #f0f2f5; // text.primary
+historyPinnedBg: #0e1014; // bg.1
+historyReplyBg: #0e1014; // bg.1
+historyReplyIconFg: #e99ddb; // accent.primary
+historyReplyCancelFg: #8b93a1; // text.secondary
+historyReplyCancelFgOver: #f0f2f5; // text.primary
+historyComposeButtonBg: #0e1014; // bg.1
+historyComposeButtonBgOver: #14171d; // bg.2
+historyComposeButtonBgRipple: #1b1f27; // bg.3
+overviewCheckBg: #0a0b0d80; // bg.0
+overviewCheckFg: #f0f2f5; // text.primary
+overviewCheckFgActive: #0a0b0d; // bg.0
+overviewPhotoSelectOverlay: #e99ddb26; // accent wash
+profileStatusFgOver: #8b93a1; // text.secondary
+profileVerifiedCheckBg: #3fb97c; // status.ok
+profileVerifiedCheckFg: #0a0b0d; // bg.0
+profileAdminStartFg: #e5b567; // status.ask
+notificationsBoxMonitorFg: #f0f2f5; // text.primary
+notificationsBoxScreenBg: #14171d; // bg.2
+notificationSampleUserpicFg: #e99ddb; // accent.primary
+notificationSampleCloseFg: #8b93a1; // text.secondary
+notificationSampleTextFg: #f0f2f5; // text.primary
+notificationSampleNameFg: #8b93a1; // text.secondary
+changePhoneSimcardFrom: #f0f2f5; // text.primary
+changePhoneSimcardTo: #8b93a1; // text.secondary
+mainMenuBg: #0e1014; // bg.1
+mainMenuCoverBg: #14171d; // bg.2
+mainMenuCoverFg: #f0f2f5; // text.primary
+mainMenuCloudFg: #e99ddb; // accent.primary
+mainMenuCloudBg: #1b1f27; // bg.3
+mediaPlayerBg: #0e1014; // bg.1
+mediaPlayerActiveFg: #e99ddb; // accent.primary
+mediaPlayerInactiveFg: #262a34; // border.default
+mediaPlayerDisabledFg: #565e6b; // text.muted
+mediaviewFileBg: #14171d; // bg.2
+mediaviewFileNameFg: #f0f2f5; // text.primary
+mediaviewFileSizeFg: #8b93a1; // text.secondary
+mediaviewFileRedCornerFg: #e05d64; // status.err
+mediaviewFileYellowCornerFg: #e5b567; // status.ask
+mediaviewFileGreenCornerFg: #3fb97c; // status.ok
+mediaviewFileBlueCornerFg: #7c8594; // status.neutral
+mediaviewFileExtFg: #f0f2f5; // text.primary
+mediaviewMenuBg: #0e1014; // bg.1
+mediaviewMenuBgOver: #1b1f27; // bg.3
+mediaviewMenuBgRipple: #262a34; // border.default
+mediaviewMenuFg: #f0f2f5; // text.primary
+mediaviewBg: #0a0b0df2; // bg.0
+mediaviewVideoBg: #0a0b0d; // bg.0
+mediaviewControlBg: #14171d99; // bg.2
+mediaviewControlFg: #f0f2f5; // text.primary
+mediaviewCaptionBg: #0e1014cc; // bg.1
+mediaviewCaptionFg: #f0f2f5; // text.primary
+mediaviewTextLinkFg: #e99ddb; // accent.primary
+mediaviewSaveMsgBg: #14171df2; // bg.2
+mediaviewSaveMsgFg: #f0f2f5; // text.primary
+mediaviewPlaybackActive: #e99ddb; // accent.primary
+mediaviewPlaybackInactive: #262a34; // border.default
+mediaviewPlaybackActiveOver: #f0f2f5; // text.primary
+mediaviewPlaybackInactiveOver: #565e6b; // text.muted
+mediaviewPlaybackProgressFg: #f0f2f5c7; // text.primary
+mediaviewPlaybackIconFg: #f0f2f5; // text.primary
+mediaviewPlaybackIconFgOver: #e99ddb; // accent.primary
+mediaviewTransparentBg: #14171d; // bg.2
+mediaviewTransparentFg: #1b1f27; // bg.3
+notificationBg: #0e1014; // bg.1
+callBg: #0e1014f5; // bg.1
+callNameFg: #f0f2f5; // text.primary
+callFingerprintBg: #14171d99; // bg.2
+callStatusFg: #8b93a1; // text.secondary
+callIconFg: #f0f2f5; // text.primary
+callAnswerBg: #3fb97c; // status.ok
+callAnswerRipple: #2f9662; // status.ok ripple
+callAnswerBgOuter: #3fb97c26; // status.ok outer wash
+callHangupBg: #e05d64; // status.err
+callHangupRipple: #bf484f; // status.err ripple
+callCancelBg: #1b1f27; // bg.3
+callCancelFg: #8b93a1; // text.secondary
+callCancelRipple: #262a34; // border.default
+callMuteRipple: #f0f2f514; // subtle ripple
+callBarBg: #14171d; // bg.2
+callBarMuteRipple: #1b1f27; // bg.3
+callBarBgMuted: #0e1014; // bg.1
+callBarUnmuteRipple: #1b1f27; // bg.3
+callBarFg: #f0f2f5; // text.primary
+importantTooltipBg: #14171d; // bg.2
+importantTooltipFg: #f0f2f5; // text.primary
+importantTooltipFgLink: #e99ddb; // accent.primary
+filterInputActiveBg: #14171d; // bg.2
+botKbBg: #14171d; // bg.2
+botKbDownBg: #1b1f27; // bg.3
+emojiIconFg: #565e6b; // text.muted
+emojiIconFgActive: #e99ddb; // accent.primary
+overviewCheckBorder: #8b93a1; // text.secondary
+sideBarBg: #0e1014; // bg.1
+sideBarBgActive: #1b1f27; // bg.3
+sideBarBgRipple: #14171d; // bg.2
+sideBarTextFg: #8b93a1; // text.secondary
+sideBarTextFgActive: #f0f2f5; // text.primary
+sideBarIconFg: #8b93a1; // text.secondary
+sideBarIconFgActive: #e99ddb; // accent.primary
+sideBarBadgeBg: #e99ddb; // accent.primary
+sideBarBadgeBgMuted: #262a34; // border.default
+statisticsChartInactive: #262a34c8; // border.default
+statisticsChartActive: #e99ddbd8; // accent.primary

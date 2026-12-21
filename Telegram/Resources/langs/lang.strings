@@ -9191,3 +9191,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "ayu_AboutText1" = "ToS breaking Telegram client based on {api_link}.";
 "ayu_UpdateAyuGram" = "Update AyuGram";
 "ayu_UtilityRestartRequired" = "The app will close in 5 seconds.";
+"ayu_Frame02Interface" = "Frame02 · Rainlit Shoji";
+"ayu_Frame02InterfaceDescription" = "Apply the built-in dark timber interface, lacquer folder tabs and slate message palette. Restart to update the layout. Select another theme and restart to restore the standard appearance. The external ShojiWM frame is configured separately.";
+"ayu_RainlitEffects" = "Rainlit material effects";
+"ayu_RainlitIntensity" = "Effect intensity";
+"ayu_RainlitReducedMotion" = "Reduced motion";
+"ayu_RainlitEffectsDescription" = "Paper-shoji shadows, rain and warm reflected light animate behind messages in Frame02, with smooth control/menu transitions. Text, media and sidebar rows remain unaffected. Effects stop when hidden or inactive; reduced motion freezes the background and keeps static feedback.";
+"ayu_VimNavigation" = "Vim navigation";
+"ayu_VimNavigationDescription" = "Normal: physical j/k moves through the focused chat/topic list or history; l opens the selected chat, forum or topic; h or Backspace performs native Esc/back, one level at a time; g jumps to the first message and Shift+G to the last; Tab selects the next chat folder, wrapping from the last to the first; i enters the message field. Insert: type normally; Esc returns to navigation without clearing the draft. Search, popups, dialogs and other modified shortcuts stay native. Russian layout uses the same physical keys. No Vim send/delete actions.";

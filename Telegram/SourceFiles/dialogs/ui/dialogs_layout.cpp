@@ -6,6 +6,8 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "dialogs/ui/dialogs_layout.h"
+#include "ayu/ui/frame02.h"
+#include "ayu/ui/obsidian_design.h"
 
 #include "base/options.h"
 #include "base/unixtime.h"
@@ -493,7 +495,27 @@ void PaintRow(
 	if (swipeTranslation) {
 		p.translate(swipeMirrored ? swipeTranslation : -swipeTranslation, 0);
 	}
-	p.fillRect(geometry, bg);
+	if (Ayu::Frame02::Enabled()) {
+		const auto d = Ayu::Obsidian::ActiveDesign();
+		Ayu::Frame02::PaintTimber(p, geometry, Ayu::Frame02::Surface::Sidebar,
+			Ayu::Frame02::MaterialOffset(p));
+		if (context.active) {
+			p.fillRect(geometry, d.surfaces.bg3);
+		} else if (context.selected) {
+			p.fillRect(geometry, d.surfaces.bg2);
+		}
+		p.fillRect(QRect(geometry.left(), geometry.bottom(), geometry.width(), 1),
+			d.borders.subtle);
+		if (context.active) {
+			const auto catchWidth = style::ConvertScale(2);
+			p.fillRect(QRect(style::RightToLeft()
+				? geometry.right() - catchWidth + 1 : geometry.left(),
+				geometry.top(), catchWidth, geometry.height()),
+				d.accent.resolved);
+		}
+	} else {
+		p.fillRect(geometry, bg);
+	}
 	if (!(flags & Flag::TopicJumpRipple)) {
 		auto ripple = context.active
 			? st::dialogsRippleBgActive

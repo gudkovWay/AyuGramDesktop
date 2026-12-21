@@ -13,44 +13,30 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 namespace Stickers {
 
-EmojiImageLoader::EmojiImageLoader(crl::weak_on_queue<EmojiImageLoader> weak)
-: _weak(std::move(weak)) {
-}
-
-void EmojiImageLoader::init(
-		std::shared_ptr<UniversalImages> images,
-		bool largeEnabled) {
-	Expects(images != nullptr);
-
-	_images = std::move(images);
-	if (largeEnabled) {
-		_images->ensureLoaded();
-	}
+EmojiImageLoader::EmojiImageLoader(crl::weak_on_queue<EmojiImageLoader>) {
 }
 
 QImage EmojiImageLoader::prepare(EmojiPtr emoji) const {
-	const auto loaded = _images->ensureLoaded();
 	const auto factor = style::DevicePixelRatio();
 	const auto side = st::largeEmojiSize + 2 * st::largeEmojiOutline;
-	auto tinted = QImage(
-		QSize(st::largeEmojiSize, st::largeEmojiSize) * factor,
-		QImage::Format_ARGB32_Premultiplied);
-	tinted.fill(Qt::white);
-	if (loaded) {
-		QPainter p(&tinted);
-		p.setCompositionMode(QPainter::CompositionMode_DestinationIn);
-		_images->draw(
-			p,
-			emoji,
-			st::largeEmojiSize * factor,
-			0,
-			0);
-	}
+	const auto glyph = _images->image(emoji, st::largeEmojiSize * factor);
 	auto result = QImage(
 		QSize(side, side) * factor,
 		QImage::Format_ARGB32_Premultiplied);
 	result.fill(Qt::transparent);
-	if (loaded) {
+	if (glyph.isNull()) {
+		return result;
+	}
+	auto tinted = QImage(
+		QSize(st::largeEmojiSize, st::largeEmojiSize) * factor,
+		QImage::Format_ARGB32_Premultiplied);
+	tinted.fill(Qt::white);
+	{
+		QPainter p(&tinted);
+		p.setCompositionMode(QPainter::CompositionMode_DestinationIn);
+		p.drawImage(0, 0, glyph);
+	}
+	{
 		QPainter p(&result);
 		const auto delta = st::largeEmojiOutline * factor;
 		const auto planar = std::array<QPoint, 4>{ {
@@ -76,24 +62,15 @@ QImage EmojiImageLoader::prepare(EmojiPtr emoji) const {
 				p.drawImage(QPoint(delta, delta) + shift * (i + 1), tinted);
 			}
 		}
-		_images->draw(
-			p,
-			emoji,
-			st::largeEmojiSize * factor,
-			delta,
-			delta);
+		p.drawImage(delta, delta, glyph);
 	}
 	return result;
 }
 
 void EmojiImageLoader::switchTo(std::shared_ptr<UniversalImages> images) {
-	_images = std::move(images);
-}
+	Expects(images != nullptr);
 
-auto EmojiImageLoader::releaseImages() -> std::shared_ptr<UniversalImages> {
-	return std::exchange(
-		_images,
-		std::make_shared<UniversalImages>(_images->id()));
+	_images = std::move(images);
 }
 
 } // namespace Stickers

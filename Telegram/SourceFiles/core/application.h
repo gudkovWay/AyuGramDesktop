@@ -54,9 +54,6 @@ namespace Ui {
 namespace Animations {
 class Manager;
 } // namespace Animations
-namespace Emoji {
-class UniversalImages;
-} // namespace Emoji
 class BoxContent;
 } // namespace Ui
 
@@ -372,9 +369,6 @@ private:
 	friend Application &App();
 
 	void autoRegisterUrlScheme();
-	void clearEmojiSourceImages();
-	[[nodiscard]] auto prepareEmojiSourceImages()
-		-> std::shared_ptr<Ui::Emoji::UniversalImages>;
 	void startLocalStorage();
 	void startShortcuts();
 	void startDomain();
@@ -427,7 +421,6 @@ private:
 	const std::unique_ptr<Storage::Databases> _databases;
 	const std::unique_ptr<Ui::Animations::Manager> _animationsManager;
 	crl::object_on_queue<Stickers::EmojiImageLoader> _emojiImageLoader;
-	base::Timer _clearEmojiImageLoaderTimer;
 	const std::unique_ptr<Media::Audio::Instance> _audio;
 	mutable std::unique_ptr<MTP::Config> _fallbackProductionConfig;
 

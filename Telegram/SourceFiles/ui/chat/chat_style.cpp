@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "ui/chat/chat_style.h"
+#include "ayu/ui/frame02.h"
 
 #include "ui/chat/chat_theme.h"
 #include "ui/image/image_prepare.h" // ImageRoundRadius
@@ -723,6 +724,7 @@ void ChatStyle::clearColorIndexCaches() {
 
 void ChatStyle::assignPalette(not_null<const style::palette*> palette) {
 	*static_cast<style::palette*>(this) = *palette;
+	Ayu::Frame02::ApplyChatPalette(*this);
 
 	// Only our own icons. style::internal::ResetIcons() would instead reset
 	// every icon in the process - including the app's, which this palette has

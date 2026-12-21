@@ -438,6 +438,11 @@ not_null<Dialogs::MainList*> ChatFilters::chatsList(FilterId filterId) {
 	return pointer.get();
 }
 
+Dialogs::MainList *ChatFilters::chatsListLoaded(FilterId filterId) const {
+	const auto i = _chatsLists.find(filterId);
+	return (i != end(_chatsLists)) ? i->second.get() : nullptr;
+}
+
 void ChatFilters::clear() {
 	_chatsLists.clear();
 	_list.clear();

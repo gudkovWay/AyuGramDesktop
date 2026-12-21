@@ -6,6 +6,9 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/history_widget.h"
+#include "ayu/ui/frame02.h"
+#include "ayu/ui/frame02_controls.h"
+#include "ayu/ui/paper_background.h"
 
 #include "api/api_compose_with_ai.h"
 #include "api/api_editing.h"
@@ -336,7 +339,7 @@ HistoryWidget::HistoryWidget(
 	tr::ayu_ChannelBottomButtonDiscuss(tr::now).toUpper(),
 	st::historyComposeButton)
 , _reportMessages(this, QString(), st::historyComposeButton)
-, _attachToggle(this, st::historyAttach)
+, _attachToggle(Ayu::Frame02::MakeKeyButton(this, st::historyAttach, Ayu::Frame02::Glyph::Attach))
 , _tabbedSelectorToggle(this, st::historyAttachEmoji)
 , _botKeyboardShow(this, st::historyBotKeyboardShow)
 , _botKeyboardHide(this, st::historyBotKeyboardHide)
@@ -392,6 +395,11 @@ HistoryWidget::HistoryWidget(
 		return _list && _list->itemTop(view) >= 0;
 	}))
 , _topShadow(this) {
+	_paperBackground = std::make_unique<Ayu::Frame02::PaperBackground>(this);
+	Ayu::Frame02::InstallKey(_tabbedSelectorToggle.data(), Ayu::Frame02::Glyph::Emoji);
+	_field->focusedChanges() | rpl::on_next([=] {
+		if (Ayu::Frame02::Enabled()) updateField();
+	}, _field->lifetime());
 	setAcceptDrops(true);
 	setVisualTabOrder(true);
 
@@ -2747,6 +2755,30 @@ void HistoryWidget::setInnerFocus() {
 	}
 }
 
+bool HistoryWidget::vimNavigationBlocked() const {
+	return isSearching() || isChoosingTheme() || isRecording() || bool(_showAnimation);
+}
+
+QWidget *HistoryWidget::vimHistoryTarget() const {
+	return (_list && !_scroll->isHidden()) ? _list.get() : nullptr;
+}
+
+QWidget *HistoryWidget::vimComposeTarget() const {
+	return (!vimNavigationBlocked() && _field->isVisible()
+		&& _field->isEnabled() && !_field->rawTextEdit()->isReadOnly())
+		? _field->rawTextEdit().get() : nullptr;
+}
+
+void HistoryWidget::vimScroll(int direction) {
+	_scroll->scrollToY(std::clamp(
+		_scroll->scrollTop() + direction * st::normalFont->height * 3,
+		0, _scroll->scrollTopMax()));
+}
+
+void HistoryWidget::vimBack() {
+	escape();
+}
+
 bool HistoryWidget::notify_switchInlineBotButtonReceived(
 		const QString &query,
 		UserData *samePeerBot,
@@ -3660,6 +3692,15 @@ void HistoryWidget::setHistory(History *history) {
 		const auto wasMigrated = base::take(_migrated);
 		unloadHeavyViewParts(wasHistory);
 		unloadHeavyViewParts(wasMigrated);
+		if (wasHistory) {
+			const auto existing = ranges::find(
+				_recentHistories,
+				not_null<History*>(wasHistory));
+			if (existing != end(_recentHistories)) {
+				_recentHistories.erase(existing);
+			}
+			_recentHistories.push_front(not_null<History*>(wasHistory));
+		}
 		if (const auto wasCreatingBotTopic = base::take(_creatingBotTopic)) {
 			wasCreatingBotTopic->forum()->discardCreatingId(
 				wasCreatingBotTopic->rootId());
@@ -3668,6 +3709,46 @@ void HistoryWidget::setHistory(History *history) {
 	if (history) {
 		_history = history;
 		_migrated = _history ? _history->migrateFrom() : nullptr;
+		const auto existing = ranges::find(
+			_recentHistories,
+			not_null<History*>(_history));
+		if (existing != end(_recentHistories)) {
+			_recentHistories.erase(existing);
+		}
+		constexpr auto kMaxLoadedHistories = size_t(4);
+		const auto isShownInAnyWindow = [&](not_null<History*> candidate) {
+			if (candidate == _history || candidate == _migrated) {
+				return true;
+			}
+			for (const auto &w : session().windows()) {
+				const auto active = w->activeChatCurrent().history();
+				if (active && (active == candidate
+					|| active->migrateFrom() == candidate)) {
+					return true;
+				}
+			}
+			return false;
+		};
+		const auto canSafelyUnload = [&](not_null<History*> candidate) {
+			return !candidate->blocks.empty()
+				&& candidate->loadedAtBottom()
+				&& !candidate->scrollTopItem
+				&& !candidate->streamedDraftsIfExists()
+				&& !candidate->joinedMessageInstance()
+				&& !isShownInAnyWindow(candidate);
+		};
+		while (_recentHistories.size() > kMaxLoadedHistories) {
+			const auto evict = _recentHistories.back();
+			_recentHistories.pop_back();
+			if (canSafelyUnload(evict)) {
+				evict->clear(History::ClearType::Unload);
+				if (const auto migrated = evict->migrateFrom()) {
+					if (canSafelyUnload(migrated)) {
+						migrated->clear(History::ClearType::Unload);
+					}
+				}
+			}
+		}
 		registerDraftSource();
 		if (_history) {
 			setupPreview();
@@ -6544,9 +6625,12 @@ void HistoryWidget::mouseMoveEvent(QMouseEvent *e) {
 
 void HistoryWidget::updateOverStates(QPoint pos) {
 	const auto isReadyToForward = readyToForward();
+	const auto obsidianPadY = Ayu::Frame02::Enabled()
+		? style::ConvertScale(8)
+		: 0;
 	const auto detailsRect = QRect(
 		0,
-		_field->y() - st::historySendPadding - st::historyReplyHeight,
+		_field->y() - st::historySendPadding - obsidianPadY - st::historyReplyHeight,
 		width() - _fieldBarCancel->width(),
 		st::historyReplyHeight);
 	const auto hasWebPage = !!_previewDrawPreview;
@@ -7601,8 +7685,12 @@ void HistoryWidget::moveFieldControls() {
 // (_attachDocument|_attachPhoto) _field (_ttlInfo) (_scheduled) (_giftToUser) (_silent|_cmdStart|_kbShow) (_toggleSuggestPost) (_kbHide|_tabbedSelectorToggle) _send
 // (_botStart|_unblock|_joinChannel|_muteUnmute|_reportMessages)
 
+	const auto obsidianPadX = Ayu::Frame02::Enabled() ? style::ConvertScale(12) : 0;
+	const auto obsidianPadY = Ayu::Frame02::Enabled() ? style::ConvertScale(8) : 0;
+	const auto obsidianFieldInset = Ayu::Frame02::Enabled() ? style::ConvertScale(10) : 0;
+	bottom -= obsidianPadY;
 	auto buttonsBottom = bottom - _attachToggle->height();
-	auto left = st::historySendRight;
+	auto left = st::historySendRight + obsidianPadX;
 	if (_botMenu.button) {
 		const auto skip = st::historyBotMenuSkip;
 		_botMenu.button->moveToLeft(left + skip, buttonsBottom + skip);
@@ -7619,6 +7707,7 @@ void HistoryWidget::moveFieldControls() {
 		_sendAs->moveToLeft(left, buttonsBottom);
 		left += _sendAs->width();
 	}
+	left += obsidianFieldInset;
 	const auto fieldTop = bottom - fieldHeight() - st::historySendPadding;
 	_field->moveToLeft(left, fieldTop);
 	_richDraftPreview->moveToLeft(left, fieldTop);
@@ -7627,7 +7716,7 @@ void HistoryWidget::moveFieldControls() {
 			left,
 			bottom - fieldHeight() - st::historySendPadding);
 	}
-	auto right = st::historySendRight;
+	auto right = st::historySendRight + obsidianPadX;
 	_send->moveToRight(right, buttonsBottom); right += _send->width();
 	_voiceRecordBar->moveToLeft(0, bottom - _voiceRecordBar->height());
 	_tabbedSelectorToggle->moveToRight(right, buttonsBottom);
@@ -7664,9 +7753,9 @@ void HistoryWidget::moveFieldControls() {
 
 	_fieldBarCancel->moveToRight(
 		0,
-		_field->y() - st::historySendPadding - _fieldBarCancel->height());
+		_field->y() - st::historySendPadding - obsidianPadY - _fieldBarCancel->height());
 	if (_inlineResults) {
-		_inlineResults->moveBottom(_field->y() - st::historySendPadding);
+		_inlineResults->moveBottom(_field->y() - st::historySendPadding - obsidianPadY);
 	}
 	if (_tabbedPanel) {
 		_tabbedPanel->moveBottomRight(buttonsBottom, width());
@@ -7697,7 +7786,11 @@ void HistoryWidget::updateFieldSize() {
 	const auto &settings = AyuSettings::getInstance();
 
 	const auto kbShowShown = _history && !_kbShown && _keyboard->hasMarkup();
+	const auto obsidianExtraW = Ayu::Frame02::Enabled()
+		? (2 * style::ConvertScale(12) + 2 * style::ConvertScale(10) + st::historySendRight)
+		: 0;
 	auto fieldWidth = width()
+		- obsidianExtraW
 		- (settings.showAttachButtonInMessageField() ? _attachToggle->width() : 0)
 		- st::historySendRight
 		- _send->width()
@@ -8663,7 +8756,10 @@ void HistoryWidget::updateHistoryGeometry(
 		newScrollHeight -= _unblock->height();
 	} else {
 		if (editingMessage() || _canSendMessages) {
-			newScrollHeight -= (fieldHeight() + 2 * st::historySendPadding);
+			const auto obsidianExtraH = Ayu::Frame02::Enabled()
+				? (2 * style::ConvertScale(8))
+				: 0;
+			newScrollHeight -= (fieldHeight() + 2 * st::historySendPadding + obsidianExtraH);
 		} else if (_sendRestriction) {
 			newScrollHeight -= _sendRestriction->height();
 		}
@@ -11332,8 +11428,12 @@ void HistoryWidget::updateField() {
 void HistoryWidget::drawField(Painter &p, const QRect &rect) {
 	_repaintFieldScheduled = false;
 
-	auto backy = _field->y() - st::historySendPadding;
-	auto backh = fieldHeight() + 2 * st::historySendPadding;
+	const auto obsidianPadX = Ayu::Frame02::Enabled() ? style::ConvertScale(12) : 0;
+	const auto obsidianPadY = Ayu::Frame02::Enabled() ? style::ConvertScale(8) : 0;
+	const auto pillTop = _field->y() - st::historySendPadding;
+	const auto pillH = fieldHeight() + 2 * st::historySendPadding;
+	auto backy = pillTop - obsidianPadY;
+	auto backh = pillH + 2 * obsidianPadY;
 	auto hasForward = readyToForward();
 	auto drawMsgText = (_editMsgId || _replyTo) ? _replyEditMsg : _kbReplyTo;
 	if (_editMsgId
@@ -11347,7 +11447,22 @@ void HistoryWidget::drawField(Painter &p, const QRect &rect) {
 	}
 	p.setInactive(
 		controller()->isGifPausedAtLeastFor(Window::GifPauseReason::Any));
-	p.fillRect(myrtlrect(0, backy, width(), backh), st::historyReplyBg);
+	if (Ayu::Frame02::Enabled()) {
+		const auto pillRect = (!_field->isHidden() || !_richDraftPreview->isHidden())
+			? myrtlrect(
+				obsidianPadX,
+				pillTop,
+				std::max(0, width() - 2 * obsidianPadX),
+				pillH)
+			: QRect();
+		Ayu::Frame02::PaintComposeBar(
+			p,
+			myrtlrect(0, backy, width(), backh),
+			pillRect,
+			_field->hasFocus() || _field->rawTextEdit()->hasFocus());
+	} else {
+		p.fillRect(myrtlrect(0, backy, width(), backh), st::historyReplyBg);
+	}
 
 	const auto media = (!_previewDrawPreview && drawMsgText)
 		? drawMsgText->media()
@@ -11614,6 +11729,7 @@ bool HistoryWidget::paintShowAnimationFrame() {
 void HistoryWidget::paintEvent(QPaintEvent *e) {
 	if (paintShowAnimationFrame()
 		|| controller()->contentOverlapped(this, e)) {
+		_paperBackground->pause();
 		return;
 	}
 	if (hasPendingResizedItems()) {
@@ -11625,6 +11741,12 @@ void HistoryWidget::paintEvent(QPaintEvent *e) {
 		controller()->currentChatTheme(),
 		this,
 		e->rect());
+	{
+		auto p = QPainter(this);
+		p.setClipRect(e->rect());
+		_paperBackground->paint(p, _scroll->geometry(), Ayu::Frame02::Enabled(),
+			controller()->isGifPausedAtLeastFor(Window::GifPauseReason::Any), anim::Disabled());
+	}
 
 	Painter p(this);
 	const auto clip = e->rect();

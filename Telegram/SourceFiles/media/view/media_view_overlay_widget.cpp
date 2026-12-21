@@ -205,7 +205,7 @@ using RecognitionCacheMap = base::flat_map<RecognitionId, RecognitionResult>;
 	return std::nullopt;
 }
 
-constexpr auto kPreloadCount = 3;
+constexpr auto kPreloadCount = 1;
 constexpr auto kMaxZoomLevel = 7; // x8
 constexpr auto kZoomToScreenLevel = 1024;
 constexpr auto kPinchZoomStep = 0.25;
@@ -7960,18 +7960,31 @@ void OverlayWidget::preloadData(int delta) {
 	if (!_index) {
 		return;
 	}
-	auto from = *_index + (delta ? -delta : -1);
-	auto till = *_index + (delta ? delta * kPreloadCount : 1);
-	if (from > till) std::swap(from, till);
+	constexpr auto kMaxPreloadPhotoBytes = int64(32) * 1024 * 1024;
+	const auto dir = delta ? (delta > 0 ? 1 : -1) : 1;
+	const auto cur = *_index;
+	const std::array<int, 3> order = { cur, cur + dir, cur - dir };
 
 	auto photos = base::flat_set<std::shared_ptr<Data::PhotoMedia>>();
 	auto documents = base::flat_set<std::shared_ptr<Data::DocumentMedia>>();
-	for (auto index = from; index != till + 1; ++index) {
+	auto preloadedPhotoBytes = int64(0);
+	for (const auto index : order) {
 		auto entity = entityByIndex(index);
 		if (auto photo = std::get_if<not_null<PhotoData*>>(&entity.data)) {
-			const auto &[i, ok] = photos.emplace((*photo)->createMediaView());
-			(*i)->wanted(Data::PhotoSize::Small, fileOrigin(entity));
-			(*photo)->load(fileOrigin(entity), LoadFromCloudOrLocal, true);
+			const auto isCurrent = (index == cur);
+			const auto sz = (*photo)->size(Data::PhotoSize::Large).value_or(QSize(1280, 960));
+			const auto estBytes = int64(std::max(sz.width(), 1))
+				* int64(std::max(sz.height(), 1))
+				* 4;
+			if (isCurrent
+				|| (preloadedPhotoBytes + estBytes <= kMaxPreloadPhotoBytes)) {
+				const auto &[i, ok] = photos.emplace((*photo)->createMediaView());
+				(*i)->wanted(Data::PhotoSize::Small, fileOrigin(entity));
+				if (ok && !isCurrent) {
+					preloadedPhotoBytes += estBytes;
+				}
+				(*photo)->load(fileOrigin(entity), LoadFromCloudOrLocal, true);
+			}
 		} else if (auto document = std::get_if<not_null<DocumentData*>>(
 				&entity.data)) {
 			const auto &[i, ok] = documents.emplace(

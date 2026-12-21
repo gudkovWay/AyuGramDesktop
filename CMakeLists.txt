@@ -6,6 +6,14 @@
 
 cmake_minimum_required(VERSION 3.25...3.31)
 
+option(TDESKTOP_FRAME02_TEST_ONLY "Configure only native Frame02 painter tests" OFF)
+if (TDESKTOP_FRAME02_TEST_ONLY)
+    project(Frame02Tests LANGUAGES CXX)
+    enable_testing()
+    include(Telegram/cmake/test_frame02.cmake)
+    return()
+endif()
+
 set_property(GLOBAL PROPERTY USE_FOLDERS ON)
 
 include(cmake/validate_special_target.cmake)
@@ -55,6 +63,9 @@ include(cmake/validate_d3d_compiler.cmake)
 include(cmake/target_prepare_qrc.cmake)
 
 include(cmake/options.cmake)
+if (DESKTOP_APP_TEST_APPS)
+    enable_testing()
+endif()
 include(cmake/external/qt/package.cmake)
 
 set(desktop_app_skip_libs

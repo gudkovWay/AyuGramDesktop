@@ -41,6 +41,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 // AyuGram includes
 #include "ayu/ayu_settings.h"
+#include "ayu/ui/frame02.h"
 
 
 namespace HistoryView {
@@ -872,8 +873,12 @@ void Reply::paint(
 	if (!inBubble) {
 		cache->bg = QColor(0, 0, 0, 0);
 	}
-	Ui::Text::ValidateQuotePaintCache(*cache, quoteSt);
-	Ui::Text::FillQuotePaint(p, rect, *cache, quoteSt);
+	if (Ayu::Frame02::Enabled() && inBubble) {
+		Ayu::Frame02::PaintReplyQuoteBar(p, rect);
+	} else {
+		Ui::Text::ValidateQuotePaintCache(*cache, quoteSt);
+		Ui::Text::FillQuotePaint(p, rect, *cache, quoteSt);
+	}
 	const auto &settings = AyuSettings::getInstance();
 	if (!settings.simpleQuotesAndReplies() && backgroundEmojiData) {
 		ValidateBackgroundEmoji(

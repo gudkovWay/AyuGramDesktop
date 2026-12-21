@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "dialogs/ui/dialogs_suggestions.h"
 
+#include "ayu/ui/frame02.h"
 #include "api/api_chat_participants.h"
 #include "apiwrap.h"
 #include "base/unixtime.h"
@@ -85,6 +86,36 @@ constexpr auto kProbablyMaxChannels = 1000;
 constexpr auto kCollapsedAppsCount = 5;
 constexpr auto kProbablyMaxApps = 100;
 constexpr auto kSearchQueryDelay = crl::time(900);
+
+const style::SettingsSlider &SearchTabsStyle() {
+	if (!Ayu::Frame02::Enabled()) return st::dialogsSearchTabs;
+	static const auto result = [] {
+		auto style = st::dialogsSearchTabs;
+		style.barFgActive = st::menuSubmenuArrowFg;
+		style.rippleBg = st::menuBg;
+		style.rippleBgActive = st::menuBgOver;
+		return style;
+	}();
+	return result;
+}
+
+class SearchTabs final : public Ui::SettingsSlider {
+public:
+	explicit SearchTabs(QWidget *parent)
+	: SettingsSlider(parent, SearchTabsStyle()) {
+	}
+
+protected:
+	void paintEvent(QPaintEvent *e) override {
+		if (Ayu::Frame02::Enabled()) {
+			auto p = QPainter(this);
+			p.setClipRect(e->rect());
+			Ayu::Frame02::PaintTimber(p, rect(), Ayu::Frame02::Surface::Menu,
+				Ayu::Frame02::MaterialOffset(p));
+		}
+		SettingsSlider::paintEvent(e);
+	}
+};
 
 class RecentRow final : public PeerListRow {
 public:
@@ -1375,7 +1406,7 @@ Suggestions::Suggestions(
 	std::make_unique<Ui::ScrollArea>(this, st::dialogsTabsScroll, true))
 , _tabs(
 	_tabsScroll->setOwnedWidget(
-		object_ptr<Ui::SettingsSlider>(this, st::dialogsSearchTabs)))
+		object_ptr<SearchTabs>(this)))
 , _tabKeys(TabKeysFor(controller))
 , _chatsScroll(std::make_unique<Ui::ElasticScroll>(this))
 , _chatsContent(
@@ -2332,7 +2363,14 @@ void Suggestions::paintEvent(QPaintEvent *e) {
 	color.setAlphaF(color.alphaF() * opacity);
 
 	auto p = QPainter(this);
-	p.fillRect(e->rect(), color);
+	if (Ayu::Frame02::Enabled()) {
+		p.setOpacity(opacity);
+		Ayu::Frame02::PaintTimber(p, e->rect(), Ayu::Frame02::Surface::Sidebar,
+			Ayu::Frame02::MaterialOffset(p));
+		p.setOpacity(1.);
+	} else {
+		p.fillRect(e->rect(), color);
+	}
 	if (!_cache.isNull()) {
 		const auto slide = st::topPeers.height + st::searchedBarHeight;
 		p.setOpacity(opacity);

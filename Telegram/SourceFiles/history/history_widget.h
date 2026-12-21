@@ -21,9 +21,15 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/fields/input_field.h"
 #include "mtproto/sender.h"
 
+#include <deque>
+
 enum class SendMediaType;
 class MessageLinksParser;
 struct InlineBotQuery;
+
+namespace Ayu::Frame02 {
+class PaperBackground;
+} // namespace Ayu::Frame02
 
 namespace MTP {
 class Error;
@@ -290,6 +296,11 @@ public:
 
 	void activate();
 	void setInnerFocus();
+	[[nodiscard]] bool vimNavigationBlocked() const;
+	[[nodiscard]] QWidget *vimHistoryTarget() const;
+	[[nodiscard]] QWidget *vimComposeTarget() const;
+	void vimScroll(int direction);
+	void vimBack();
 	[[nodiscard]] rpl::producer<> cancelRequests() const {
 		return _cancelRequests.events();
 	}
@@ -996,6 +1007,7 @@ private:
 	QString _confirmSource;
 
 	std::unique_ptr<Window::SlideAnimation> _showAnimation;
+	std::unique_ptr<Ayu::Frame02::PaperBackground> _paperBackground;
 
 	HistoryView::ElementHighlighter _highlighter;
 
@@ -1031,5 +1043,6 @@ private:
 	SendPaymentHelper _sendPayment;
 
 	rpl::event_stream<> _cancelRequests;
+	std::deque<not_null<History*>> _recentHistories;
 
 };

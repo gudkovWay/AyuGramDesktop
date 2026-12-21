@@ -474,6 +474,31 @@ CustomEmojiManager::CustomEmojiManager(not_null<Session*> owner)
 
 CustomEmojiManager::~CustomEmojiManager() = default;
 
+auto CustomEmojiManager::memoryStats() const -> MemoryStats {
+	auto result = MemoryStats();
+	for (const auto &instances : _instances) {
+		result.instances += int(instances.size());
+		for (const auto &[id, instance] : instances) {
+			result.active += instance->active() ? 1 : 0;
+			result.bytes += instance->memoryBytes();
+		}
+	}
+	return result;
+}
+
+void CustomEmojiManager::compactCache(bool aggressive) {
+	const auto idleBefore = crl::now() - (aggressive ? 0 : 60000);
+	for (auto &instances : _instances) {
+		for (auto i = instances.begin(); i != instances.end();) {
+			if (i->second->canDiscard(idleBefore)) {
+				i = instances.erase(i);
+			} else {
+				++i;
+			}
+		}
+	}
+}
+
 template <typename LoaderFactory>
 std::unique_ptr<Ui::Text::CustomEmoji> CustomEmojiManager::create(
 		DocumentId documentId,

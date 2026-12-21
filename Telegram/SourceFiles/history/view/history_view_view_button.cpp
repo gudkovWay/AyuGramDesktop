@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/history_view_view_button.h"
 
+#include "ayu/ui/frame02.h"
+#include "ayu/ui/obsidian_design.h"
 #include "boxes/gift_premium_box.h"
 #include "core/application.h"
 #include "core/click_handler_types.h"
@@ -228,32 +230,80 @@ void ViewButton::draw(
 		? stm->replyCache[st->colorPatternIndex(_inner->colorIndex)].get()
 		: st->coloredReplyCache(selected, _inner->colorIndex).get();
 	if (_inner->kind == Kind::RichMessage) {
-		Ui::Text::ValidateQuotePaintCache(*cache, st::historyPagePreview);
-		Ui::Text::FillQuotePaint(p, r, *cache, st::historyPagePreview);
-		if (_inner->ripple) {
-			_inner->ripple->paint(p, r.left(), r.top(), r.width(), &cache->bg);
-			if (_inner->ripple->empty()) {
-				_inner->ripple = nullptr;
+		if (Ayu::Frame02::Enabled()) {
+			const auto d = Ayu::Obsidian::ActiveDesign();
+			const auto accent = d.accent.resolved;
+			const auto blend = [](const QColor &a, const QColor &b, qreal t) {
+				return QColor(
+					qRound(a.red() + (b.red() - a.red()) * t),
+					qRound(a.green() + (b.green() - a.green()) * t),
+					qRound(a.blue() + (b.blue() - a.blue()) * t),
+					qRound(a.alpha() + (b.alpha() - a.alpha()) * t));
+			};
+			const auto fill = blend(d.surfaces.bg3, accent, selected ? 0.22 : 0.10);
+			const auto border = blend(d.borders.def, accent, selected ? 0.55 : 0.30);
+			const auto radius = std::min<qreal>(d.radii.control, r.height() / 2.0);
+			{
+				PainterHighQualityEnabler hq(p);
+				p.setBrush(fill);
+				p.setPen(QPen(border, d.borders.widthPx));
+				p.drawRoundedRect(QRectF(r).adjusted(0.5, 0.5, -0.5, -0.5), radius, radius);
 			}
-		}
-		const auto padding = st::historyPageButtonPadding;
-		const auto availableWidth = r.width()
-			- padding.left()
-			- padding.right();
-		if (availableWidth > 0) {
-			const auto textWidth = (_inner->text.maxWidth() < availableWidth)
-				? _inner->text.maxWidth()
-				: availableWidth;
-			p.setPen(cache->icon);
-			_inner->text.drawElided(
-				p,
-				r.left()
-					+ padding.left()
-					+ (availableWidth - textWidth) / 2,
-				r.top() + padding.top(),
-				textWidth,
-				1,
-				style::al_top);
+			if (_inner->ripple) {
+				auto rippleColor = accent;
+				rippleColor.setAlphaF(0.18);
+				_inner->ripple->paint(p, r.left(), r.top(), r.width(), &rippleColor);
+				if (_inner->ripple->empty()) {
+					_inner->ripple = nullptr;
+				}
+			}
+			const auto padding = st::historyPageButtonPadding;
+			const auto availableWidth = r.width()
+				- padding.left()
+				- padding.right();
+			if (availableWidth > 0) {
+				const auto textWidth = (_inner->text.maxWidth() < availableWidth)
+					? _inner->text.maxWidth()
+					: availableWidth;
+				p.setPen(selected ? d.text.primary : accent);
+				_inner->text.drawElided(
+					p,
+					r.left()
+						+ padding.left()
+						+ (availableWidth - textWidth) / 2,
+					r.top() + padding.top(),
+					textWidth,
+					1,
+					style::al_top);
+			}
+		} else {
+			Ui::Text::ValidateQuotePaintCache(*cache, st::historyPagePreview);
+			Ui::Text::FillQuotePaint(p, r, *cache, st::historyPagePreview);
+			if (_inner->ripple) {
+				_inner->ripple->paint(p, r.left(), r.top(), r.width(), &cache->bg);
+				if (_inner->ripple->empty()) {
+					_inner->ripple = nullptr;
+				}
+			}
+			const auto padding = st::historyPageButtonPadding;
+			const auto availableWidth = r.width()
+				- padding.left()
+				- padding.right();
+			if (availableWidth > 0) {
+				const auto textWidth = (_inner->text.maxWidth() < availableWidth)
+					? _inner->text.maxWidth()
+					: availableWidth;
+				p.setPen(cache->icon);
+				_inner->text.drawElided(
+					p,
+					r.left()
+						+ padding.left()
+						+ (availableWidth - textWidth) / 2,
+					r.top() + padding.top(),
+					textWidth,
+					1,
+					style::al_top);
+			}
 		}
 	} else {
 		const auto radius = st::historyPagePreview.radius;

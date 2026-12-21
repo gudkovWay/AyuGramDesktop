@@ -140,7 +140,14 @@ public:
 	void preloadEffectImageFor(EffectId id);
 	[[nodiscard]] QImage resolveEffectImageFor(EffectId id);
 
+	using AnimationViews = std::pair<
+		std::shared_ptr<DocumentMedia>,
+		std::shared_ptr<DocumentMedia>>;
 	void preloadAnimationsFor(const ReactionId &emoji);
+	[[nodiscard]] AnimationViews acquireAnimationsFor(const ReactionId &emoji);
+	void preloadAnimation(not_null<DocumentData*> document);
+	void compactCache(bool aggressive);
+	[[nodiscard]] int iconsCacheCount() const;
 
 	void send(not_null<HistoryItem*> item, bool addToRecent);
 	[[nodiscard]] bool sending(not_null<HistoryItem*> item) const;
@@ -177,6 +184,11 @@ public:
 		const MTPMessage &message);
 
 private:
+	struct AnimationEntry {
+		std::shared_ptr<DocumentMedia> media;
+		crl::time lastUsed = 0;
+		bool replay = false;
+	};
 	struct ImageSet {
 		QImage image;
 		std::shared_ptr<DocumentMedia> media;
@@ -248,6 +260,10 @@ private:
 	[[nodiscard]] std::optional<Reaction> parse(
 		const MTPAvailableEffect &entry);
 
+	[[nodiscard]] std::shared_ptr<DocumentMedia> animationMedia(
+		not_null<DocumentData*> document) const;
+	void trimAnimationMedia(bool aggressive) const;
+	void retainForReplay(const std::shared_ptr<DocumentMedia> &media);
 	void preloadEffect(const Reaction &effect);
 	void preloadImageFor(const ReactionId &id);
 	[[nodiscard]] QImage resolveImageFor(const ReactionId &id);
@@ -305,12 +321,7 @@ private:
 	ReactionId _favoriteId;
 	ReactionId _unresolvedFavoriteId;
 	std::optional<Reaction> _favorite;
-	base::flat_map<
-		not_null<DocumentData*>,
-		std::shared_ptr<DocumentMedia>> _iconsCache;
-	base::flat_map<
-		not_null<DocumentData*>,
-		std::shared_ptr<DocumentMedia>> _genericCache;
+	mutable base::flat_map<not_null<DocumentData*>, AnimationEntry> _iconsCache;
 	mutable base::flat_map<
 		not_null<DocumentData*>,
 		std::shared_ptr<DocumentMedia>> _paidReactionCache;

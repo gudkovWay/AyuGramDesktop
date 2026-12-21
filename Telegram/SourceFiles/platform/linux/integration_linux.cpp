@@ -17,8 +17,20 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #endif
 #include "base/random.h"
 #include "base/qt_connection.h"
+#include "data/data_session.h"
+#include "main/main_account.h"
+#include "main/main_domain.h"
+#include "main/main_session.h"
+#include "ui/effects/spoiler_mess.h"
+#include "ui/text/text.h"
 
 #include <QtCore/QAbstractEventDispatcher>
+#include <QtCore/QFile>
+#include <QtCore/QSaveFile>
+#include <QtCore/QSocketNotifier>
+#include <QtGui/QPixmapCache>
+#include <QtWidgets/QApplication>
+#include <QtWidgets/QWidget>
 
 #include <gio/gio.hpp>
 #include <xdpinhibit/xdpinhibit.hpp>
@@ -26,12 +38,160 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #ifdef __GLIBC__
 #include <malloc.h>
 #endif // __GLIBC__
+#include <cerrno>
+#include <csignal>
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <unistd.h>
 
 namespace Platform {
 namespace {
 
 using namespace gi::repository;
 namespace GObject = gi::repository::GObject;
+
+int gSignalPipeFds[2] = { -1, -1 };
+
+void HandleDumpMemorySignal(int) {
+	const auto savedErrno = errno;
+	const auto fd = gSignalPipeFds[1];
+	if (fd >= 0) {
+		const char b = 1;
+		[[maybe_unused]] const auto r = ::write(fd, &b, 1);
+	}
+	errno = savedErrno;
+}
+
+using MallctlFn = int (*)(const char *, void *, size_t *, void *, size_t);
+
+[[nodiscard]] MallctlFn ResolveMallctl() {
+	static const auto fn = reinterpret_cast<MallctlFn>(
+		dlsym(RTLD_DEFAULT, "mallctl"));
+	return fn;
+}
+
+void PurgeAllocator() {
+	if (const auto mallctl = ResolveMallctl()) {
+		// MALLCTL_ARENAS_ALL == 4096 in jemalloc.
+		const auto rc = mallctl("arena.4096.purge", nullptr, nullptr, nullptr, 0);
+		if (rc != 0) {
+			LOG(("Memory: jemalloc arena.4096.purge failed (rc=%1).").arg(rc));
+		}
+	} else {
+#ifdef __GLIBC__
+		malloc_trim(0);
+#endif // __GLIBC__
+	}
+}
+
+[[nodiscard]] bool AnyWindowVisible() {
+	for (const auto *w : QApplication::topLevelWidgets()) {
+		if (w && w->isVisible() && !w->isMinimized()) {
+			return true;
+		}
+	}
+	return false;
+}
+
+[[nodiscard]] bool AnyWindowActive() {
+	for (const auto *w : QApplication::topLevelWidgets()) {
+		if (w && w->isVisible() && !w->isMinimized() && w->isActiveWindow()) {
+			return true;
+		}
+	}
+	return false;
+}
+
+void DumpMemoryStatsToFile() {
+	const auto pid = qint64(getpid());
+	auto smaps = QString();
+	{
+		QFile f(QStringLiteral("/proc/self/smaps_rollup"));
+		if (f.open(QIODevice::ReadOnly)) {
+			smaps = QString::fromUtf8(f.readAll());
+		}
+	}
+	const auto parseKb = [&](const char *key) -> qint64 {
+		const auto prefix = QString::fromLatin1(key);
+		for (const auto &line : smaps.split('\n')) {
+			if (line.startsWith(prefix)) {
+				const auto parts = line.mid(prefix.size()).trimmed().split(' ');
+				if (!parts.isEmpty()) {
+					return parts.first().toLongLong();
+				}
+			}
+		}
+		return -1;
+	};
+	auto allocJson = QString();
+	if (const auto mallctl = ResolveMallctl()) {
+		uint64_t epoch = 1;
+		size_t esz = sizeof(epoch);
+		const auto epochRc = mallctl("epoch", &epoch, &esz, &epoch, esz);
+		auto readStat = [&](const char *name) -> qint64 {
+			size_t val = 0;
+			size_t sz = sizeof(val);
+			return (epochRc == 0 && mallctl(name, &val, &sz, nullptr, 0) == 0)
+				? qint64(val)
+				: qint64(-1);
+		};
+		allocJson = QString(
+			"{\"allocator\":\"jemalloc\",\"epoch_rc\":%1,\"allocated\":%2,\"active\":%3,"
+			"\"metadata\":%4,\"resident\":%5,\"mapped\":%6,\"retained\":%7}")
+			.arg(epochRc)
+			.arg(readStat("stats.allocated"))
+			.arg(readStat("stats.active"))
+			.arg(readStat("stats.metadata"))
+			.arg(readStat("stats.resident"))
+			.arg(readStat("stats.mapped"))
+			.arg(readStat("stats.retained"));
+	} else {
+#ifdef __GLIBC__
+		const auto mi = mallinfo2();
+		allocJson = QString(
+			"{\"allocator\":\"glibc\",\"arena\":%1,\"ordblks\":%2,"
+			"\"hblks\":%3,\"hblkhd\":%4,\"uordblks\":%5,\"fordblks\":%6,\"keepcost\":%7}")
+			.arg(qint64(mi.arena))
+			.arg(qint64(mi.ordblks))
+			.arg(qint64(mi.hblks))
+			.arg(qint64(mi.hblkhd))
+			.arg(qint64(mi.uordblks))
+			.arg(qint64(mi.fordblks))
+			.arg(qint64(mi.keepcost));
+#else
+		allocJson = QStringLiteral("{\"allocator\":\"unknown\"}");
+#endif // __GLIBC__
+	}
+	auto sessionsJson = QStringList();
+	if (Core::IsAppLaunched()) {
+		for (const auto &account : Core::App().domain().orderedAccounts()) {
+			if (account->sessionExists()) {
+				sessionsJson.push_back(account->session().data().memoryStatsJson());
+			}
+		}
+	}
+	const auto json = QString(
+		"{\"pid\":%1,\"smaps_kb\":{\"rss\":%2,\"pss\":%3,\"pss_anon\":%4,"
+		"\"pss_file\":%5,\"pss_shmem\":%6,\"swap\":%7,\"swap_pss\":%8,\"anon_huge\":%9},"
+		"\"pixmap_cache_limit_kb\":%10,\"allocator\":%11,\"sessions\":[%12]}\n")
+		.arg(pid)
+		.arg(parseKb("Rss:"))
+		.arg(parseKb("Pss:"))
+		.arg(parseKb("Pss_Anon:"))
+		.arg(parseKb("Pss_File:"))
+		.arg(parseKb("Pss_Shmem:"))
+		.arg(parseKb("Swap:"))
+		.arg(parseKb("SwapPss:"))
+		.arg(parseKb("AnonHugePages:"))
+		.arg(QPixmapCache::cacheLimit())
+		.arg(allocJson)
+		.arg(sessionsJson.join(','));
+	QSaveFile out(QStringLiteral("/tmp/ayugram-mem-%1.json").arg(pid));
+	if (out.open(QIODevice::WriteOnly)) {
+		out.write(json.toUtf8());
+		out.commit();
+	}
+}
 
 class Application : public Gio::impl::ApplicationImpl {
 public:
@@ -119,6 +279,7 @@ gi::ref_ptr<Application> MakeApplication() {
 class LinuxIntegration final : public Integration, public base::has_weak_ptr {
 public:
 	LinuxIntegration();
+	~LinuxIntegration();
 
 	void init() override;
 
@@ -134,10 +295,16 @@ private:
 #if QT_VERSION < QT_VERSION_CHECK(6, 5, 0)
 	base::Platform::XDP::SettingWatcher _darkModeWatcher;
 #endif // Qt < 6.5.0
-#ifdef __GLIBC__
 	base::qt_connection _memoryTrim;
+	base::qt_connection _appStateChanged;
 	crl::time _memoryTrimmed = 0;
-#endif // __GLIBC__
+	crl::time _backgroundCompacted = 0;
+	crl::time _softCompacted = 0;
+	crl::time _lastActiveTime = 0;
+	crl::time _lastWindowProbe = 0;
+	std::unique_ptr<QSocketNotifier> _signalNotifier;
+	struct sigaction _oldSigUsr2 = {};
+	bool _sigUsr2Installed = false;
 };
 
 LinuxIntegration::LinuxIntegration()
@@ -162,17 +329,119 @@ LinuxIntegration::LinuxIntegration()
 			"expect various functionality to not to work.");
 	}
 
-#ifdef __GLIBC__
+	if (::pipe2(gSignalPipeFds, O_NONBLOCK | O_CLOEXEC) == 0) {
+		struct sigaction sa = {};
+		sa.sa_handler = HandleDumpMemorySignal;
+		sigemptyset(&sa.sa_mask);
+		sa.sa_flags = SA_RESTART;
+		if (::sigaction(SIGUSR2, &sa, &_oldSigUsr2) == 0) {
+			_sigUsr2Installed = true;
+			_signalNotifier = std::make_unique<QSocketNotifier>(
+				gSignalPipeFds[0],
+				QSocketNotifier::Read);
+			QObject::connect(
+				_signalNotifier.get(),
+				&QSocketNotifier::activated,
+				[=] {
+					char buf[16];
+					while (::read(gSignalPipeFds[0], buf, sizeof(buf)) > 0) {
+					}
+					DumpMemoryStatsToFile();
+				});
+		} else {
+			LOG(("Memory: failed to install SIGUSR2 handler (errno=%1).").arg(errno));
+			::close(gSignalPipeFds[0]);
+			::close(gSignalPipeFds[1]);
+			gSignalPipeFds[0] = gSignalPipeFds[1] = -1;
+		}
+	} else {
+		LOG(("Memory: failed to create SIGUSR2 pipe (errno=%1).").arg(errno));
+	}
+
+	_lastActiveTime = crl::now();
+	if (const auto guiApp = qobject_cast<QGuiApplication*>(QCoreApplication::instance())) {
+		_appStateChanged = QObject::connect(
+			guiApp,
+			&QGuiApplication::applicationStateChanged,
+			[=](Qt::ApplicationState state) {
+				if (state == Qt::ApplicationActive) {
+					_lastActiveTime = crl::now();
+				}
+			});
+	}
+
 	_memoryTrim = QObject::connect(
 		QCoreApplication::eventDispatcher(),
 		&QAbstractEventDispatcher::aboutToBlock,
 		[=] {
-			if (crl::now() - _memoryTrimmed >= 10000) {
-				malloc_trim(0);
-				_memoryTrimmed = crl::now();
+			const auto now = crl::now();
+			const auto trimInterval = ResolveMallctl() ? 60000 : 10000;
+			const auto dueTrim = (now - _memoryTrimmed >= trimInterval);
+			const auto dueProbe = (now - _lastWindowProbe >= 15000);
+			if (!dueTrim && !dueProbe) {
+				return;
+			}
+			if (dueProbe) {
+				_lastWindowProbe = now;
+				const auto anyVisible = AnyWindowVisible();
+				if (!anyVisible && (now - _backgroundCompacted >= 60000)) {
+					_backgroundCompacted = now;
+					_softCompacted = now;
+					QPixmapCache::clear();
+					Ui::Text::DefaultSpoilerCache()->reset();
+					if (Core::IsAppLaunched()) {
+						for (const auto &account : Core::App().domain().orderedAccounts()) {
+							if (account->sessionExists()) {
+								account->session().data().compactMemory(true);
+							}
+						}
+					}
+					PurgeAllocator();
+					_memoryTrimmed = now;
+					return;
+				}
+				if (anyVisible) {
+					if (AnyWindowActive()) {
+						_lastActiveTime = now;
+					} else if ((now - _lastActiveTime >= 90000)
+						&& (now - _softCompacted >= 90000)) {
+						_softCompacted = now;
+						QPixmapCache::clear();
+						Ui::Text::DefaultSpoilerCache()->reset();
+						if (Core::IsAppLaunched()) {
+							for (const auto &account : Core::App().domain().orderedAccounts()) {
+								if (account->sessionExists()) {
+									account->session().data().compactMemory(false);
+								}
+							}
+						}
+						PurgeAllocator();
+						_memoryTrimmed = now;
+						return;
+					}
+				}
+			}
+			if (dueTrim) {
+				PurgeAllocator();
+				_memoryTrimmed = now;
 			}
 		});
-#endif // __GLIBC__
+}
+
+LinuxIntegration::~LinuxIntegration() {
+	if (_sigUsr2Installed) {
+		::sigaction(SIGUSR2, &_oldSigUsr2, nullptr);
+		_sigUsr2Installed = false;
+	}
+	_signalNotifier.reset();
+	if (gSignalPipeFds[1] >= 0) {
+		::close(gSignalPipeFds[1]);
+		gSignalPipeFds[1] = -1;
+	}
+	if (gSignalPipeFds[0] >= 0) {
+		::close(gSignalPipeFds[0]);
+		gSignalPipeFds[0] = -1;
+	}
 }
 
 void LinuxIntegration::init() {

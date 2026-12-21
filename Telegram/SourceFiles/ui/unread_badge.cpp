@@ -576,6 +576,21 @@ void PeerBadge::unload() {
 	_exteraCustomStatus = nullptr;
 }
 
+void PeerBadge::unloadAnimations() {
+	if (_emojiStatus) {
+		if (_emojiStatus->emoji) {
+			_emojiStatus->emoji->unload();
+		}
+		_emojiStatus->painted = false;
+	}
+	if (_exteraCustomStatus) {
+		if (_exteraCustomStatus->emoji) {
+			_exteraCustomStatus->emoji->unload();
+		}
+		_exteraCustomStatus->painted = false;
+	}
+}
+
 bool PeerBadge::ready(const BotVerifyDetails *details) const {
 	if (!details || !*details) {
 		_botVerifiedData = nullptr;

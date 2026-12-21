@@ -23,6 +23,10 @@ class BotKeyboard;
 enum class SendMediaType;
 struct SendingAlbum;
 
+namespace Ayu::Frame02 {
+class PaperBackground;
+} // namespace Ayu::Frame02
+
 namespace SendMenu {
 struct Details;
 } // namespace SendMenu
@@ -123,6 +127,11 @@ public:
 	}
 	Dialogs::RowDescriptor activeChat() const override;
 	bool preventsClose(Fn<void()> &&continueCallback) const override;
+	[[nodiscard]] bool vimNavigationBlocked() const;
+	[[nodiscard]] QWidget *vimHistoryTarget() const;
+	[[nodiscard]] QWidget *vimComposeTarget() const;
+	void vimScroll(int direction);
+	void vimJump(bool toEnd);
 
 	bool hasTopBarShadow() const override {
 		return true;
@@ -554,6 +563,7 @@ private:
 
 	std::shared_ptr<SendActionPainter> _sendAction;
 	std::shared_ptr<Ui::ChatTheme> _theme;
+	std::unique_ptr<Ayu::Frame02::PaperBackground> _paperBackground;
 	QPointer<ListWidget> _inner;
 	object_ptr<TopBarWidget> _topBar;
 	object_ptr<Ui::PlainShadow> _topBarShadow;

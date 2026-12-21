@@ -6,6 +6,8 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "ui/widgets/chat_filters_tabs_slider.h"
+#include "ayu/ui/frame02.h"
+#include "ayu/ui/obsidian_design.h"
 
 #include "ui/effects/ripple_animation.h"
 #include "ui/widgets/side_bar_button.h"
@@ -239,6 +241,11 @@ QImage ChatsFiltersTabs::cacheUnreadCount(int count, bool muted) const {
 
 void ChatsFiltersTabs::paintEvent(QPaintEvent *e) {
 	auto p = QPainter(this);
+	p.setClipRect(e->rect());
+	if (Ayu::Frame02::Enabled()) {
+		Ayu::Frame02::PaintTimber(p, rect(), Ayu::Frame02::Surface::Header,
+			Ayu::Frame02::MaterialOffset(p));
+	}
 
 	const auto clip = e->rect();
 	const auto range = getCurrentActiveRange();
@@ -270,6 +277,15 @@ void ChatsFiltersTabs::paintEvent(QPaintEvent *e) {
 		// 		0.,
 		// 		1.);
 		const auto active = (index == activeIndex) ? 1. : 0.;
+		if (Ayu::Frame02::Enabled()) {
+			Ayu::Frame02::PaintFolder(p,
+				myrtlrect(shiftedLeft + 3, 3, section.width - 6, height() - 6),
+				std::clamp(
+					1. - std::abs(double(range.left + range.width / 2)
+						- double(section.left + section.width / 2))
+						/ std::max(1., double((range.width + section.width) / 2)),
+					0., 1.));
+		}
 		if (section.ripple) {
 			const auto color = anim::color(
 				_st.rippleBg,
@@ -299,7 +315,12 @@ void ChatsFiltersTabs::paintEvent(QPaintEvent *e) {
 				== ChatsFiltersTabsMode::IconsOnly)
 				? 0
 				: section.label.maxWidth();
-			p.setPen(anim::pen(_st.labelFg, _st.labelFgActive, active));
+			if (Ayu::Frame02::Enabled()) {
+				const auto d = Ayu::Obsidian::ActiveDesign();
+				p.setPen(QPen(active > 0.5 ? d.text.primary : d.text.secondary));
+			} else {
+				p.setPen(anim::pen(_st.labelFg, _st.labelFgActive, active));
+			}
 			if (icon) {
 				icon->paint(
 					p,
@@ -351,7 +372,7 @@ void ChatsFiltersTabs::paintEvent(QPaintEvent *e) {
 		index = raisedIndex;
 		drawSection(*_sections[raisedIndex].section);
 	}
-	if (_st.barSnapToLabel) {
+	if (_st.barSnapToLabel && !Ayu::Frame02::Enabled()) {
 		const auto drawRect = [&](QRect rect, bool active) {
 			const auto &bar = active ? _barActive : _bar;
 			if (bar) {

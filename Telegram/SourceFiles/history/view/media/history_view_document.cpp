@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/media/history_view_document.h"
+#include "ayu/ui/frame02.h"
 
 #include "base/random.h"
 #include "lang/lang_keys.h"
@@ -831,8 +832,15 @@ void Document::draw(
 			&& _parent->data()->media()->ttlSeconds()
 			&& _openl;
 		const auto ttlRect = hasTtlBadge ? TTLRectFromInner(inner) : QRect();
+		const auto frame02Voice = Ayu::Frame02::Enabled()
+			&& Get<HistoryDocumentVoice>() && !hasTtlBadge && !_drawTtl
+			&& !_transcribedRound && !radial && !_data->waitingForAlbum()
+			&& !_data->loading() && !_data->uploading()
+			&& (loaded || _dataMedia->canBePlayed());
 
-		paintPlaybackBlobs(p, context, inner);
+		if (!frame02Voice) {
+			paintPlaybackBlobs(p, context, inner);
+		}
 
 		const auto coverDrawn = _data->isSongWithCover()
 			&& DrawThumbnailAsSongCover(
@@ -841,7 +849,7 @@ void Document::draw(
 				_dataMedia,
 				inner,
 				context.selected());
-		if (!coverDrawn) {
+		if (!coverDrawn && !frame02Voice) {
 			if (_transcribedRound) {
 				if (const auto voice = Get<HistoryDocumentVoice>()) {
 					if (const auto &round = voice->round) {
@@ -902,7 +910,22 @@ void Document::draw(
 
 		const auto paintContent = [&](QPainter &q) {
 			constexpr auto kPenWidth = 1.5;
-			if (_drawTtl) {
+			if (frame02Voice) {
+				const auto now = crl::now();
+				const auto instant = anim::Disabled();
+				_frame02Hover.retarget(ClickHandler::showAsActive(_openl), now, 140, instant);
+				_frame02Press.retarget(ClickHandler::showAsPressed(_openl), now, 80, instant);
+				_frame02Pause.retarget(showPause, now, 160, instant);
+				if (!_frame02Animation.animating() && (_frame02Hover.animating(now)
+					|| _frame02Press.animating(now) || _frame02Pause.animating(now))) {
+					_frame02Animation.start();
+				}
+				Ayu::Frame02::PaintKeyTransition(q, inner,
+					Ayu::Frame02::Glyph::Play, Ayu::Frame02::Glyph::Pause,
+					_frame02Pause.value(now),
+					{ .hovered = _frame02Hover.value(now),
+						.pressed = _frame02Press.value(now) });
+			} else if (_drawTtl) {
 				_drawTtl(q, inner, context.st->historyFileInIconFg()->c);
 
 				const auto voice = Get<HistoryDocumentVoice>();
@@ -1192,11 +1215,20 @@ void Document::validateThumbnail(
 }
 
 bool Document::hasHeavyPart() const {
-	return (_dataMedia != nullptr);
+	const auto thumbed = Get<HistoryDocumentThumbed>();
+	return (_dataMedia != nullptr)
+		|| (thumbed && !thumbed->thumbnail.isNull())
+		|| !_iconCache.isNull()
+		|| !_cornerDownloadCache.isNull();
 }
 
 void Document::unloadHeavyPart() {
 	_dataMedia = nullptr;
+	_iconCache = QImage();
+	_cornerDownloadCache = QImage();
+	if (const auto thumbed = Get<HistoryDocumentThumbed>()) {
+		thumbed->thumbnail = QImage();
+	}
 	if (const auto captioned = Get<HistoryDocumentCaptioned>()) {
 		captioned->caption.unloadPersistentAnimation();
 	}

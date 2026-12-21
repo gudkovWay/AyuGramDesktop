@@ -559,11 +559,13 @@ bool StorageFileLocation::refreshFileReference(
 }
 
 bool StorageFileLocation::refreshFileReference(const QByteArray &data) {
-	if (data.isEmpty() || _fileReference == data) {
+	if (data.isEmpty()) {
 		return false;
 	}
+	// Share the owner's backing store even when the value hasn't changed.
+	const auto changed = (_fileReference != data);
 	_fileReference = data;
-	return true;
+	return changed;
 }
 
 const StorageFileLocation &StorageFileLocation::Invalid() {
