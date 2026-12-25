@@ -1397,11 +1397,6 @@ void TopBarWidget::updateControlsGeometry() {
 	}
 	_infoToggle->moveToRight(_rightTaken, otherButtonsTop);
 	if (!_infoToggle->isHidden()) {
-		_aiAssistantToggle->moveToRight(_rightTaken, otherButtonsTop);
-	if (!_aiAssistantToggle->isHidden()) {
-		_rightTaken += _aiAssistantToggle->width();
-	}
-	_infoToggle->moveToRight(_rightTaken, otherButtonsTop);
 		_rightTaken += _infoToggle->width();
 	}
 	if (!_call->isHidden() || !_groupCall->isHidden()) {

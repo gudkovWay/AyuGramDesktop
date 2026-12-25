@@ -403,13 +403,45 @@ std::optional<SelectedCopyReplyContext> ReplyContextForSelectedCopy(
 	};
 }
 
+QString ForwardedSenderNameForSelectedCopy(not_null<HistoryItem*> item) {
+	const auto forwarded = item->Get<HistoryMessageForwarded>();
+	if (!forwarded) {
+		return QString();
+	}
+	if (forwarded->originalSender) {
+		auto name = forwarded->originalSender->name();
+		if (!forwarded->originalPostAuthor.isEmpty()
+			&& forwarded->originalPostAuthor != name) {
+			name += u" (%1)"_q.arg(forwarded->originalPostAuthor);
+		}
+		return name;
+	}
+	if (forwarded->originalHiddenSenderInfo
+		&& !forwarded->originalHiddenSenderInfo->name.isEmpty()) {
+		return forwarded->originalHiddenSenderInfo->name;
+	}
+	if (!forwarded->originalPostAuthor.isEmpty()) {
+		return forwarded->originalPostAuthor;
+	}
+	return QString();
+}
+
+QString AuthorHeaderForSelectedCopy(not_null<HistoryItem*> item) {
+	const auto author = item->author()->name();
+	const auto forwardedFrom = ForwardedSenderNameForSelectedCopy(item);
+	if (forwardedFrom.isEmpty()) {
+		return author;
+	}
+	return u"%1 (Forwarded from %2)"_q.arg(author, forwardedFrom);
+}
+
 TextForMimeData HistorySelectedItemPlainWrappedText(
 		not_null<HistoryItem*> item,
 		TextForMimeData &&body) {
 	auto result = TextForMimeData();
 	const auto time = u"[%1] "_q.arg(
 		QLocale().toString(ItemDateTime(item), QLocale::ShortFormat));
-	const auto author = item->author()->name();
+	const auto author = AuthorHeaderForSelectedCopy(item);
 	const auto size = time.size() + author.size() + 2 + body.expanded.size();
 	result.reserve(size);
 	result.append(time).append(author).append(u": "_q);
@@ -570,7 +602,7 @@ TextForMimeData HistorySelectedItemWrappedText(
 	auto result = TextForMimeData();
 	const auto time = u"[%1] "_q.arg(
 		QLocale().toString(ItemDateTime(item), QLocale::ShortFormat));
-	const auto author = item->author()->name();
+	const auto author = AuthorHeaderForSelectedCopy(item);
 	const auto replyTo = tr::lng_context_copy_in_reply_to(
 		tr::now,
 		lt_name,
