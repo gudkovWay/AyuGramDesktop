@@ -114,7 +114,50 @@ public:
 	}
 
 	int downloadCalls = 0;
+	int stageDraftCalls = 0;
+	int selectedCalls = 0;
+	bool existingDraftPresent = false;
+	bool selectedIs777 = false;
 	QJsonObject lastDownloadParams;
+	QJsonObject lastStageDraftParams;
+
+	BackendCallResult getSelectedMessages() override {
+		++selectedCalls;
+		if (selectedIs777) {
+			return BackendCallResult::Ok({
+				{ QStringLiteral("chatId"), QStringLiteral("777000") },
+				{ QStringLiteral("peerId"), 777000 },
+				{ QStringLiteral("peerTitle"), QStringLiteral("Telegram") },
+				{ QStringLiteral("messages"), QJsonArray{
+					QJsonObject{ { QStringLiteral("id"), 5 }, { QStringLiteral("msgId"), 5 }, { QStringLiteral("authorId"), 777000 }, { QStringLiteral("text"), QStringLiteral("Code 12345") } },
+				} },
+			});
+		}
+		return BackendCallResult::Ok({
+			{ QStringLiteral("chatId"), QStringLiteral("42") },
+			{ QStringLiteral("peerId"), 42 },
+			{ QStringLiteral("peerTitle"), QStringLiteral("Tech Malaky") },
+			{ QStringLiteral("messages"), QJsonArray{
+				QJsonObject{ { QStringLiteral("id"), 101 }, { QStringLiteral("msgId"), 101 }, { QStringLiteral("authorId"), 2002 }, { QStringLiteral("senderName"), QStringLiteral("Tech Malaky") }, { QStringLiteral("forwardedFromName"), QStringLiteral("Support Charon") }, { QStringLiteral("text"), QStringLiteral("184 639 vs 150 000") } },
+				QJsonObject{ { QStringLiteral("id"), 102 }, { QStringLiteral("msgId"), 102 }, { QStringLiteral("authorId"), 777000 }, { QStringLiteral("text"), QStringLiteral("Secret code 77777") } },
+			} },
+		});
+	}
+
+	BackendCallResult stageReplyDraft(const QJsonObject &params) override {
+		++stageDraftCalls;
+		lastStageDraftParams = params;
+		if (existingDraftPresent && !params.value(QStringLiteral("force")).toBool(false)) {
+			return BackendCallResult::Fail(QStringLiteral("existing_draft_present"));
+		}
+		return BackendCallResult::Ok({
+			{ QStringLiteral("staged"), true },
+			{ QStringLiteral("localOnly"), true },
+			{ QStringLiteral("cloudSynced"), false },
+			{ QStringLiteral("chatId"), params.value(QStringLiteral("chatId")) },
+			{ QStringLiteral("attachmentStaged"), !params.value(QStringLiteral("attachmentPath")).toString().isEmpty() },
+		});
+	}
 
 	BackendCallResult downloadMedia(const QJsonObject &params) override {
 		++downloadCalls;
@@ -191,7 +234,7 @@ int main(int argc, char **argv) {
 	// 1. Policy Engine: default tiers ALLOW / ASK / NEVER
 	{
 		PolicyEngine policy;
-		for (const auto &action : { "list_chats", "list_unread", "search_chats", "read_messages", "get_chat_info", "download_media", "create_draft" }) {
+		for (const auto &action : { "list_chats", "list_unread", "search_chats", "read_messages", "get_selected_messages", "get_chat_info", "download_media", "stage_reply_draft", "create_draft" }) {
 			check(policy.evaluate(QString::fromLatin1(action)).decision == PolicyTier::Allow, "default ALLOW action");
 		}
 		for (const auto &action : { "send_message", "edit_message", "delete_message", "pin_message", "mute_chat", "change_design", "undo_design" }) {
@@ -435,7 +478,7 @@ int main(int argc, char **argv) {
 			&& mixedData.value(QStringLiteral("redactedNeverMessages")).toInt() == 2,
 			"read_messages redacts messages with authorId=777000 and forwardedFromId=777000");
 
-		// Even with a fresh sessionId, Injection Guard escalates create_draft -> ASK
+		// Even with a fresh LLM-supplied sessionId, server-side scope stays tainted -> create_draft escalates to ASK
 		const auto taintedDraft = server.handleRpcObject({
 			{ QStringLiteral("jsonrpc"), QStringLiteral("2.0") },
 			{ QStringLiteral("id"), 5 },
@@ -450,7 +493,144 @@ int main(int argc, char **argv) {
 		check(taintedRes.value(QStringLiteral("status")).toString() == QStringLiteral("pending_approval")
 			&& taintedRes.value(QStringLiteral("escalatedByInjectionGuard")).toBool(false)
 			&& backend->draftCalls == 1,
-			"tainted session escalates create_draft to ASK without executing");
+			"tainted session escalates cloud create_draft to ASK even when LLM spoofs sessionId");
+
+		// Strictly local stage_reply_draft remains ALLOW on a tainted scope (zero cloud egress, non-clobbering)
+		QTemporaryDir stageTmp;
+		const auto pngPath = stageTmp.filePath(QStringLiteral("before_after.png"));
+		{
+			QFile pf(pngPath);
+			check(pf.open(QIODevice::WriteOnly), "created stage attachment fixture");
+			pf.write(QByteArray("\x89PNG\r\n\x1a\nTEST", 12));
+		}
+		const auto stagedOk = server.handleRpcObject({
+			{ QStringLiteral("jsonrpc"), QStringLiteral("2.0") },
+			{ QStringLiteral("id"), 501 },
+			{ QStringLiteral("method"), QStringLiteral("tools.call") },
+			{ QStringLiteral("params"), QJsonObject{
+				{ QStringLiteral("name"), QStringLiteral("stage_reply_draft") },
+				{ QStringLiteral("arguments"), QJsonObject{
+					{ QStringLiteral("chatId"), QStringLiteral("42") },
+					{ QStringLiteral("text"), QStringLiteral("Fixed in MR !691") },
+					{ QStringLiteral("attachmentPath"), pngPath },
+				} },
+			} },
+		});
+		check(stagedOk.value(QStringLiteral("result")).toObject().value(QStringLiteral("status")).toString() == QStringLiteral("executed")
+			&& stagedOk.value(QStringLiteral("result")).toObject().value(QStringLiteral("data")).toObject().value(QStringLiteral("localOnly")).toBool(false)
+			&& stagedOk.value(QStringLiteral("result")).toObject().value(QStringLiteral("data")).toObject().value(QStringLiteral("attachmentStaged")).toBool(false)
+			&& backend->stageDraftCalls == 1,
+			"tainted scope permits strictly local stage_reply_draft with validated PNG attachment");
+
+		// stage_reply_draft refuses to clobber existing user draft unless force=true
+		backend->existingDraftPresent = true;
+		const auto stagedClobber = server.handleRpcObject({
+			{ QStringLiteral("jsonrpc"), QStringLiteral("2.0") },
+			{ QStringLiteral("id"), 502 },
+			{ QStringLiteral("method"), QStringLiteral("tools.call") },
+			{ QStringLiteral("params"), QJsonObject{
+				{ QStringLiteral("name"), QStringLiteral("stage_reply_draft") },
+				{ QStringLiteral("arguments"), QJsonObject{
+					{ QStringLiteral("chatId"), QStringLiteral("42") },
+					{ QStringLiteral("text"), QStringLiteral("Overwrite attempt") },
+				} },
+			} },
+		});
+		check(stagedClobber.value(QStringLiteral("error")).toObject().value(QStringLiteral("message")).toString() == QStringLiteral("existing_draft_present"),
+			"stage_reply_draft refuses to clobber existing draft without force=true");
+
+		const auto stagedForce = server.handleRpcObject({
+			{ QStringLiteral("jsonrpc"), QStringLiteral("2.0") },
+			{ QStringLiteral("id"), 503 },
+			{ QStringLiteral("method"), QStringLiteral("tools.call") },
+			{ QStringLiteral("params"), QJsonObject{
+				{ QStringLiteral("name"), QStringLiteral("stage_reply_draft") },
+				{ QStringLiteral("arguments"), QJsonObject{
+					{ QStringLiteral("chatId"), QStringLiteral("42") },
+					{ QStringLiteral("text"), QStringLiteral("Forced draft") },
+					{ QStringLiteral("force"), true },
+				} },
+			} },
+		});
+		check(stagedForce.value(QStringLiteral("result")).toObject().value(QStringLiteral("status")).toString() == QStringLiteral("executed"),
+			"stage_reply_draft overwrites when force=true");
+		backend->existingDraftPresent = false;
+
+		// stage_reply_draft rejects 777000 and sensitive attachment paths
+		const auto staged777 = server.handleRpcObject({
+			{ QStringLiteral("jsonrpc"), QStringLiteral("2.0") },
+			{ QStringLiteral("id"), 504 },
+			{ QStringLiteral("method"), QStringLiteral("tools.call") },
+			{ QStringLiteral("params"), QJsonObject{
+				{ QStringLiteral("name"), QStringLiteral("stage_reply_draft") },
+				{ QStringLiteral("arguments"), QJsonObject{
+					{ QStringLiteral("chatId"), QStringLiteral("777000") },
+					{ QStringLiteral("text"), QStringLiteral("hi") },
+				} },
+			} },
+		});
+		check(staged777.value(QStringLiteral("error")).toObject().value(QStringLiteral("code")).toInt() == kRpcPolicyDeniedNever,
+			"stage_reply_draft blocks 777000 via hardcoded NEVER");
+
+		const auto stagedBadFile = server.handleRpcObject({
+			{ QStringLiteral("jsonrpc"), QStringLiteral("2.0") },
+			{ QStringLiteral("id"), 505 },
+			{ QStringLiteral("method"), QStringLiteral("tools.call") },
+			{ QStringLiteral("params"), QJsonObject{
+				{ QStringLiteral("name"), QStringLiteral("stage_reply_draft") },
+				{ QStringLiteral("arguments"), QJsonObject{
+					{ QStringLiteral("chatId"), QStringLiteral("42") },
+					{ QStringLiteral("text"), QStringLiteral("hi") },
+					{ QStringLiteral("attachmentPath"), QStringLiteral("/etc/passwd") },
+				} },
+			} },
+		});
+		check(stagedBadFile.contains(QStringLiteral("error")),
+			"stage_reply_draft rejects non-allowed attachmentPath /etc/passwd");
+
+		// Independent server scope is NOT tainted by local:inproc peer read!
+		const auto otherScopeDraft = server.handleRpcObjectForScope({
+			{ QStringLiteral("jsonrpc"), QStringLiteral("2.0") },
+			{ QStringLiteral("id"), 506 },
+			{ QStringLiteral("method"), QStringLiteral("tools.call") },
+			{ QStringLiteral("params"), QJsonObject{
+				{ QStringLiteral("name"), QStringLiteral("create_draft") },
+				{ QStringLiteral("arguments"), QJsonObject{ { QStringLiteral("chatId"), QStringLiteral("42") }, { QStringLiteral("text"), QStringLiteral("clean peer draft") } } },
+			} },
+		}, QStringLiteral("pid:99999:12345"));
+		check(otherScopeDraft.value(QStringLiteral("result")).toObject().value(QStringLiteral("status")).toString() == QStringLiteral("executed")
+			&& !otherScopeDraft.value(QStringLiteral("result")).toObject().value(QStringLiteral("sessionTainted")).toBool(true)
+			&& backend->draftCalls == 2,
+			"server-side scoped taint isolates independent peer scopes (no sticky global taint)");
+
+		// get_selected_messages redacts 777000 messages and taints only the calling peer scope
+		const auto selResp = server.handleRpcObjectForScope({
+			{ QStringLiteral("jsonrpc"), QStringLiteral("2.0") },
+			{ QStringLiteral("id"), 507 },
+			{ QStringLiteral("method"), QStringLiteral("tools.call") },
+			{ QStringLiteral("params"), QJsonObject{
+				{ QStringLiteral("name"), QStringLiteral("get_selected_messages") },
+			} },
+		}, QStringLiteral("pid:88888:11111"));
+		const auto selData = selResp.value(QStringLiteral("result")).toObject().value(QStringLiteral("data")).toObject();
+		check(selData.value(QStringLiteral("messages")).toArray().size() == 1
+			&& selData.value(QStringLiteral("redactedNeverMessages")).toInt() == 1
+			&& selResp.value(QStringLiteral("result")).toObject().value(QStringLiteral("sessionTainted")).toBool(false)
+			&& !server.policy().isSessionTainted(QStringLiteral("pid:99999:12345")),
+			"get_selected_messages redacts 777000 and taints only calling peer scope");
+
+		backend->selectedIs777 = true;
+		const auto sel777 = server.handleRpcObjectForScope({
+			{ QStringLiteral("jsonrpc"), QStringLiteral("2.0") },
+			{ QStringLiteral("id"), 508 },
+			{ QStringLiteral("method"), QStringLiteral("tools.call") },
+			{ QStringLiteral("params"), QJsonObject{
+				{ QStringLiteral("name"), QStringLiteral("get_selected_messages") },
+			} },
+		}, QStringLiteral("pid:88888:11111"));
+		check(sel777.value(QStringLiteral("error")).toObject().value(QStringLiteral("code")).toInt() == kRpcPolicyDeniedNever,
+			"get_selected_messages blocks active 777000 chat via -32003");
+		backend->selectedIs777 = false;
 
 		// MCP tools.call cannot self-approve or loosen policy
 		const auto selfApprove = server.handleRpcObject({
@@ -808,6 +988,54 @@ int main(int argc, char **argv) {
 		}, app);
 		check(neverResp.value(QStringLiteral("error")).toObject().value(QStringLiteral("code")).toInt() == kRpcPolicyDeniedNever,
 			"Unix socket blocks 777000 with -32003");
+
+		// Two independent QLocalSocket connections have isolated server-side taint scopes
+		QLocalSocket client2;
+		client2.connectToServer(sockPath);
+		for (int i = 0; i < 50 && client2.state() != QLocalSocket::ConnectedState; ++i) {
+			app.processEvents(QEventLoop::AllEvents, 10);
+			client2.waitForConnected(10);
+		}
+		check(client2.state() == QLocalSocket::ConnectedState, "second QLocalSocket connected");
+
+		const auto readClient1 = SendSocketRpc(client, {
+			{ QStringLiteral("jsonrpc"), QStringLiteral("2.0") },
+			{ QStringLiteral("id"), 104 },
+			{ QStringLiteral("method"), QStringLiteral("tools.call") },
+			{ QStringLiteral("params"), QJsonObject{
+				{ QStringLiteral("name"), QStringLiteral("read_messages") },
+				{ QStringLiteral("arguments"), QJsonObject{ { QStringLiteral("chatId"), QStringLiteral("42") } } },
+			} },
+		}, app);
+		check(readClient1.value(QStringLiteral("result")).toObject().value(QStringLiteral("sessionTainted")).toBool(false),
+			"socket client 1 becomes tainted after reading peer messages");
+
+		const auto draftClient1 = SendSocketRpc(client, {
+			{ QStringLiteral("jsonrpc"), QStringLiteral("2.0") },
+			{ QStringLiteral("id"), 105 },
+			{ QStringLiteral("method"), QStringLiteral("tools.call") },
+			{ QStringLiteral("params"), QJsonObject{
+				{ QStringLiteral("name"), QStringLiteral("create_draft") },
+				{ QStringLiteral("sessionId"), QStringLiteral("attempt-bypass") },
+				{ QStringLiteral("arguments"), QJsonObject{ { QStringLiteral("chatId"), QStringLiteral("42") }, { QStringLiteral("text"), QStringLiteral("c1") } } },
+			} },
+		}, app);
+		check(draftClient1.value(QStringLiteral("result")).toObject().value(QStringLiteral("status")).toString() == QStringLiteral("pending_approval"),
+			"tainted socket client 1 escalates create_draft to ASK despite spoofed sessionId");
+
+		const auto draftClient2 = SendSocketRpc(client2, {
+			{ QStringLiteral("jsonrpc"), QStringLiteral("2.0") },
+			{ QStringLiteral("id"), 106 },
+			{ QStringLiteral("method"), QStringLiteral("tools.call") },
+			{ QStringLiteral("params"), QJsonObject{
+				{ QStringLiteral("name"), QStringLiteral("create_draft") },
+				{ QStringLiteral("arguments"), QJsonObject{ { QStringLiteral("chatId"), QStringLiteral("42") }, { QStringLiteral("text"), QStringLiteral("c2") } } },
+			} },
+		}, app);
+		check(draftClient2.value(QStringLiteral("result")).toObject().value(QStringLiteral("status")).toString() == QStringLiteral("executed")
+			&& !draftClient2.value(QStringLiteral("result")).toObject().value(QStringLiteral("sessionTainted")).toBool(true),
+			"clean socket client 2 stays untainted and executes create_draft");
+		client2.disconnectFromServer();
 
 		// Malformed NDJSON frame returns -32700 parse error and disconnects fail-closed
 		client.write("not-valid-json\n");

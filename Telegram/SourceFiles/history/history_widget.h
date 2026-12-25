@@ -53,6 +53,10 @@ struct SendOptions;
 struct SendAction;
 } // namespace Api
 
+namespace Ayu {
+class StagedAttachmentBar;
+} // namespace Ayu
+
 namespace InlineBots {
 namespace Layout {
 class Widget;
@@ -197,6 +201,8 @@ public:
 
 	bool updateReplaceMediaButton();
 	void updateFieldPlaceholder();
+	void refreshStagedAttachmentBar();
+	[[nodiscard]] QString currentComposeText() const;
 
 	bool confirmSendingFiles(const QStringList &files);
 	bool confirmSendingFiles(not_null<const QMimeData*> data);
@@ -1009,6 +1015,7 @@ private:
 
 	std::unique_ptr<Window::SlideAnimation> _showAnimation;
 	std::unique_ptr<Ayu::Frame02::PaperBackground> _paperBackground;
+	std::unique_ptr<Ayu::StagedAttachmentBar> _stagedAttachmentBar;
 
 	HistoryView::ElementHighlighter _highlighter;
 

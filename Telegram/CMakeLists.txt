@@ -278,6 +278,8 @@ set(ayugram_files
         ayu/features/tern_handoff.h
         ayu/features/tern_handoff_core.cpp
         ayu/features/tern_handoff_core.h
+        ayu/ui/staged_attachment_bar.cpp
+        ayu/ui/staged_attachment_bar.h
         ayu/data/messages_storage.cpp
         ayu/data/messages_storage.h
         ayu/data/entities.h

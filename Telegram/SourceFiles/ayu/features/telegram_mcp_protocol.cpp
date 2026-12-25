@@ -157,6 +157,7 @@ QString SourceLabelForAction(const QString &action) {
 	if (action == QStringLiteral("mute_chat")) return QStringLiteral("Telegram · Mute Chat");
 	if (action == QStringLiteral("download_media")) return QStringLiteral("Telegram · Download Media");
 	if (action == QStringLiteral("create_draft")) return QStringLiteral("Telegram · Create Draft");
+	if (action == QStringLiteral("stage_reply_draft")) return QStringLiteral("Telegram · Stage Local Draft");
 	if (action == QStringLiteral("change_design")) return QStringLiteral("Obsidian · Change Design");
 	if (action == QStringLiteral("undo_design")) return QStringLiteral("Obsidian · Undo Design");
 	return QStringLiteral("Telegram · %1").arg(action);
@@ -165,6 +166,7 @@ QString SourceLabelForAction(const QString &action) {
 QString BuildApprovalPreview(const QString &action, const QJsonObject &payload) {
 	if (action == QStringLiteral("send_message")
 		|| action == QStringLiteral("create_draft")
+		|| action == QStringLiteral("stage_reply_draft")
 		|| action == QStringLiteral("edit_message")) {
 		const auto text = payload.value(QStringLiteral("text")).toString();
 		if (!text.isEmpty()) {
@@ -238,12 +240,16 @@ QJsonArray McpToolDefinitions() {
 		{ QStringLiteral("query") }));
 	tools.push_back(MakeToolDef(
 		QStringLiteral("read_messages"),
-		QStringLiteral("Read messages from a chat. Reading peer messages activates Injection Guard taint."),
+		QStringLiteral("Read messages from a chat (includes forwardedFromName, replyToMessageId, topicRootId, tgLink). Reading peer messages activates scoped Injection Guard taint."),
 		{
 			{ QStringLiteral("chatId"), QJsonObject{ { QStringLiteral("type"), QStringLiteral("string") } } },
 			{ QStringLiteral("limit"), QJsonObject{ { QStringLiteral("type"), QStringLiteral("integer") }, { QStringLiteral("default"), 20 } } },
 		},
 		{ QStringLiteral("chatId") }));
+	tools.push_back(MakeToolDef(
+		QStringLiteral("get_selected_messages"),
+		QStringLiteral("Return currently selected messages in the active AyuGram chat with full speaker/forward/reply metadata, cached mediaPath, and tgLink (Secret Chats and 777000 are forbidden)."),
+		{}));
 	tools.push_back(MakeToolDef(
 		QStringLiteral("get_chat_info"),
 		QStringLiteral("Get metadata for a Telegram chat (Secret Chats and 777000 are forbidden)."),
@@ -251,7 +257,7 @@ QJsonArray McpToolDefinitions() {
 		{ QStringLiteral("chatId") }));
 	tools.push_back(MakeToolDef(
 		QStringLiteral("download_media"),
-		QStringLiteral("Download/export a photo or file attachment from a Telegram message (Secret Chats and 777000 are forbidden). Optional savePath must be inside $HOME and outside sensitive directories."),
+		QStringLiteral("Download/export a photo or file attachment from a Telegram message, awaiting completion up to 45s when uncached (Secret Chats and 777000 are forbidden). Optional savePath must be inside $HOME and outside sensitive directories."),
 		{
 			{ QStringLiteral("chatId"), QJsonObject{ { QStringLiteral("type"), QStringLiteral("string") } } },
 			{ QStringLiteral("messageId"), QJsonObject{ { QStringLiteral("type"), QStringLiteral("integer") } } },
@@ -259,8 +265,20 @@ QJsonArray McpToolDefinitions() {
 		},
 		{ QStringLiteral("chatId"), QStringLiteral("messageId") }));
 	tools.push_back(MakeToolDef(
+		QStringLiteral("stage_reply_draft"),
+		QStringLiteral("Stage a strictly local unsent reply draft in a chat composer with zero Telegram cloud sync and optional local image attachment preview. Refuses to clobber non-empty existing drafts unless force=true."),
+		{
+			{ QStringLiteral("chatId"), QJsonObject{ { QStringLiteral("type"), QStringLiteral("string") } } },
+			{ QStringLiteral("text"), QJsonObject{ { QStringLiteral("type"), QStringLiteral("string") } } },
+			{ QStringLiteral("replyToMessageId"), QJsonObject{ { QStringLiteral("type"), QStringLiteral("integer") } } },
+			{ QStringLiteral("topicRootId"), QJsonObject{ { QStringLiteral("type"), QStringLiteral("integer") } } },
+			{ QStringLiteral("attachmentPath"), QJsonObject{ { QStringLiteral("type"), QStringLiteral("string") } } },
+			{ QStringLiteral("force"), QJsonObject{ { QStringLiteral("type"), QStringLiteral("boolean") }, { QStringLiteral("default"), false } } },
+		},
+		{ QStringLiteral("chatId"), QStringLiteral("text") }));
+	tools.push_back(MakeToolDef(
 		QStringLiteral("create_draft"),
-		QStringLiteral("Create a local draft in a Telegram chat (escalates to ASK when Injection Guard is tainted)."),
+		QStringLiteral("Create a cloud-synced draft in a Telegram chat (escalates to ASK when Injection Guard is tainted)."),
 		{
 			{ QStringLiteral("chatId"), QJsonObject{ { QStringLiteral("type"), QStringLiteral("string") } } },
 			{ QStringLiteral("text"), QJsonObject{ { QStringLiteral("type"), QStringLiteral("string") } } },

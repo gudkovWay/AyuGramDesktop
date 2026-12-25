@@ -198,22 +198,24 @@ bool IsUntrustedPeerMessage(
 
 PolicyEngine::PolicyEngine()
 : _rules({
-	{ QStringLiteral("list_chats"), QStringLiteral("List Chats"), PolicyTier::Allow, false, false },
-	{ QStringLiteral("list_unread"), QStringLiteral("List Unread Threads"), PolicyTier::Allow, false, false },
-	{ QStringLiteral("search_chats"), QStringLiteral("Search Chats"), PolicyTier::Allow, false, false },
-	{ QStringLiteral("read_messages"), QStringLiteral("Read Messages"), PolicyTier::Allow, false, false },
-	{ QStringLiteral("get_chat_info"), QStringLiteral("Get Chat Info"), PolicyTier::Allow, false, false },
-	{ QStringLiteral("download_media"), QStringLiteral("Download Message Media"), PolicyTier::Allow, false, false },
-	{ QStringLiteral("create_draft"), QStringLiteral("Create Draft"), PolicyTier::Allow, false, true },
-	{ QStringLiteral("send_message"), QStringLiteral("Send Message"), PolicyTier::Ask, false, true },
-	{ QStringLiteral("edit_message"), QStringLiteral("Edit Message"), PolicyTier::Ask, false, true },
-	{ QStringLiteral("delete_message"), QStringLiteral("Delete Message"), PolicyTier::Ask, false, true },
-	{ QStringLiteral("pin_message"), QStringLiteral("Pin Message"), PolicyTier::Ask, false, true },
-	{ QStringLiteral("mute_chat"), QStringLiteral("Mute Chat"), PolicyTier::Ask, false, true },
-	{ QStringLiteral("change_design"), QStringLiteral("Live Design Patch (design.json)"), PolicyTier::Ask, false, true },
-	{ QStringLiteral("undo_design"), QStringLiteral("Undo Design Patch"), PolicyTier::Ask, false, true },
-	{ QStringLiteral("secret_chats"), QStringLiteral("Secret Chats"), PolicyTier::Never, true, false },
-	{ QStringLiteral("telegram_service_777000"), QStringLiteral("Telegram Service (777000 / Login Codes)"), PolicyTier::Never, true, false },
+	{ QStringLiteral("list_chats"), QStringLiteral("List Chats"), PolicyTier::Allow, false, false, false },
+	{ QStringLiteral("list_unread"), QStringLiteral("List Unread Threads"), PolicyTier::Allow, false, false, false },
+	{ QStringLiteral("search_chats"), QStringLiteral("Search Chats"), PolicyTier::Allow, false, false, false },
+	{ QStringLiteral("read_messages"), QStringLiteral("Read Messages"), PolicyTier::Allow, false, false, false },
+	{ QStringLiteral("get_selected_messages"), QStringLiteral("Get Selected Messages"), PolicyTier::Allow, false, false, false },
+	{ QStringLiteral("get_chat_info"), QStringLiteral("Get Chat Info"), PolicyTier::Allow, false, false, false },
+	{ QStringLiteral("download_media"), QStringLiteral("Download Message Media"), PolicyTier::Allow, false, false, false },
+	{ QStringLiteral("stage_reply_draft"), QStringLiteral("Stage Local Reply Draft"), PolicyTier::Allow, false, true, true },
+	{ QStringLiteral("create_draft"), QStringLiteral("Create Draft"), PolicyTier::Allow, false, true, false },
+	{ QStringLiteral("send_message"), QStringLiteral("Send Message"), PolicyTier::Ask, false, true, false },
+	{ QStringLiteral("edit_message"), QStringLiteral("Edit Message"), PolicyTier::Ask, false, true, false },
+	{ QStringLiteral("delete_message"), QStringLiteral("Delete Message"), PolicyTier::Ask, false, true, false },
+	{ QStringLiteral("pin_message"), QStringLiteral("Pin Message"), PolicyTier::Ask, false, true, false },
+	{ QStringLiteral("mute_chat"), QStringLiteral("Mute Chat"), PolicyTier::Ask, false, true, false },
+	{ QStringLiteral("change_design"), QStringLiteral("Live Design Patch (design.json)"), PolicyTier::Ask, false, true, false },
+	{ QStringLiteral("undo_design"), QStringLiteral("Undo Design Patch"), PolicyTier::Ask, false, true, false },
+	{ QStringLiteral("secret_chats"), QStringLiteral("Secret Chats"), PolicyTier::Never, true, false, false },
+	{ QStringLiteral("telegram_service_777000"), QStringLiteral("Telegram Service (777000 / Login Codes)"), PolicyTier::Never, true, false, false },
 }) {
 }
 
@@ -282,10 +284,12 @@ PolicyEvaluation PolicyEngine::evaluate(
 	};
 
 	// Injection Guard: when untrusted peer content has been read in this
-	// session (or server session), any persisting/mutating action escalates
-	// from ALLOW to mandatory ASK.
+	// server-scoped peer lineage, any cloud/network-egress mutating action
+	// escalates from ALLOW to mandatory ASK. Strictly local-only non-clobbering
+	// actions (stage_reply_draft) remain ALLOW unless tightened by the owner.
 	if (_injectionGuardEnabled
 		&& it->mutating
+		&& !it->localOnly
 		&& result.decision == PolicyTier::Allow
 		&& isSessionTainted(sessionId)) {
 		result.decision = PolicyTier::Ask;
@@ -390,15 +394,16 @@ bool PolicyEngine::injectionGuardEnabled() const {
 }
 
 bool PolicyEngine::isSessionTainted(const QString &sessionId) const {
-	// Fail closed: once untrusted peer content has been read in this server
-	// runtime, switching sessionId via MCP cannot dodge the Injection Guard.
-	if (_globalTainted) {
-		return true;
-	}
+	// Server-side scoped taint keyed on SO_PEERCRED peer PID / connection
+	// lineage (never on LLM-supplied sessionId).
 	const auto key = sessionId.trimmed().isEmpty()
 		? QStringLiteral("default")
 		: sessionId.trimmed();
 	return _taintedSessions.contains(key);
+}
+
+bool PolicyEngine::hasAnyTaintedScope() const {
+	return !_taintedSessions.empty();
 }
 
 void PolicyEngine::recordUntrustedRead(
@@ -410,7 +415,6 @@ void PolicyEngine::recordUntrustedRead(
 	const auto key = sessionId.trimmed().isEmpty()
 		? QStringLiteral("default")
 		: sessionId.trimmed();
-	_globalTainted = true;
 	_taintedSessions.insert(key);
 	_taintRecords.push_back(TaintRecord{
 		.sessionId = key,
@@ -426,7 +430,6 @@ void PolicyEngine::recordUntrustedRead(
 }
 
 void PolicyEngine::resetTaintForLocalOwner() {
-	_globalTainted = false;
 	_taintedSessions.clear();
 	_taintRecords.clear();
 }
@@ -449,6 +452,7 @@ std::vector<PolicyRuleDescriptor> PolicyEngine::rules(
 		auto effective = entry.tier;
 		if (_injectionGuardEnabled
 			&& entry.mutating
+			&& !entry.localOnly
 			&& effective == PolicyTier::Allow
 			&& tainted) {
 			effective = PolicyTier::Ask;
@@ -482,6 +486,8 @@ QJsonObject PolicyEngine::toStatusJson(const QString &sessionId) const {
 		{ QStringLiteral("schema"), QString::fromLatin1(kPolicySchemaVersion) },
 		{ QStringLiteral("injectionGuardEnabled"), _injectionGuardEnabled },
 		{ QStringLiteral("sessionTainted"), isSessionTainted(sessionId) },
+		{ QStringLiteral("anyScopeTainted"), hasAnyTaintedScope() },
+		{ QStringLiteral("taintedScopeCount"), static_cast<int>(_taintedSessions.size()) },
 		{ QStringLiteral("taintSources"), taintArray },
 		{ QStringLiteral("rules"), rulesArray },
 	};

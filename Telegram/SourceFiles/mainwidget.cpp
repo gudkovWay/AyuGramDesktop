@@ -541,6 +541,44 @@ MainWidget::MainWidget(
 	};
 	if (isPrimary()) {
 		Ayu::Mcp::Runtime::Instance().attachSession(&controller->session());
+		Ayu::Mcp::Runtime::Instance().setSelectedMessagesProvider([this]() -> Ayu::Mcp::SelectedMessagesSnapshot {
+			Ayu::Mcp::SelectedMessagesSnapshot snap;
+			if (const auto chat = dynamic_cast<HistoryView::ChatWidget*>(_mainSection.get())) {
+				const auto peer = chat->peer();
+				snap.peerId = peer->id.value;
+				snap.topicRootId = static_cast<qint64>(chat->id().repliesRootId.bare);
+				for (const auto &fullId : chat->getSelectedIds()) {
+					snap.msgIds.push_back(static_cast<qint64>(fullId.msg.bare));
+				}
+				return snap;
+			}
+			if (!_mainSection && _history && _history->peer()) {
+				snap.peerId = _history->peer()->id.value;
+				snap.topicRootId = 0;
+				for (const auto &fullId : _history->getSelectedItems()) {
+					snap.msgIds.push_back(static_cast<qint64>(fullId.msg.bare));
+				}
+				return snap;
+			}
+			return snap;
+		});
+		Ayu::Mcp::Runtime::Instance().setActiveComposerTextProvider([this](quint64 peerId, qint64 topicRootId) -> QString {
+			if (const auto chat = dynamic_cast<HistoryView::ChatWidget*>(_mainSection.get())) {
+				if (chat->peer()->id.value == peerId
+					&& static_cast<qint64>(chat->id().repliesRootId.bare) == topicRootId) {
+					if (auto *edit = qobject_cast<QTextEdit*>(chat->vimComposeTarget())) {
+						return edit->toPlainText();
+					}
+				}
+				return {};
+			}
+			if (!_mainSection && _history && _history->peer()
+				&& _history->peer()->id.value == peerId
+				&& topicRootId == 0) {
+				return _history->currentComposeText();
+			}
+			return {};
+		});
 	}
 	_aiDock.create(this);
 	_aiDock->hide();

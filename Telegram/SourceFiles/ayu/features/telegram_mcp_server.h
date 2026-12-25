@@ -64,10 +64,19 @@ public:
 	[[nodiscard]] virtual BackendCallResult listUnread(int limit) = 0;
 	[[nodiscard]] virtual BackendCallResult searchChats(const QString &query, int limit) = 0;
 	[[nodiscard]] virtual BackendCallResult readMessages(const QString &chatId, int limit) = 0;
+	[[nodiscard]] virtual BackendCallResult getSelectedMessages() {
+		return BackendCallResult::Fail(QStringLiteral("get_selected_messages is not supported by this backend"));
+	}
 	[[nodiscard]] virtual BackendCallResult getChatInfo(const QString &chatId) = 0;
 	[[nodiscard]] virtual BackendCallResult downloadMedia(const QJsonObject &params) {
 		Q_UNUSED(params);
 		return BackendCallResult::Fail(QStringLiteral("download_media is not supported by this backend"));
+	}
+
+	// Strictly local-only non-clobbering draft staging (zero cloud sync)
+	[[nodiscard]] virtual BackendCallResult stageReplyDraft(const QJsonObject &params) {
+		Q_UNUSED(params);
+		return BackendCallResult::Fail(QStringLiteral("stage_reply_draft is not supported by this backend"));
 	}
 
 	// Mutating (create_draft is ALLOW unless tainted; others are ASK)
@@ -92,6 +101,14 @@ public:
 // tdata, .ssh, .gnupg, .aws, .kube, keyrings, or browser profiles).
 [[nodiscard]] bool ValidateSafeMediaSavePath(
 	const QString &savePath,
+	QString *resolvedOut = nullptr,
+	QString *errorOut = nullptr);
+
+// Validates an existing readable local file path for stage_reply_draft
+// attachmentPath (must be a canonical regular file under $HOME, $XDG_RUNTIME_DIR,
+// or /tmp, outside sensitive directories, <= 20 MiB).
+[[nodiscard]] bool ValidateSafeStagingAttachmentPath(
+	const QString &filePath,
 	QString *resolvedOut = nullptr,
 	QString *errorOut = nullptr);
 
@@ -124,7 +141,11 @@ public:
 	[[nodiscard]] const PolicyEngine &policy() const;
 
 	// Direct JSON-RPC 2.0 dispatcher (also invoked for every Unix socket frame).
+	// Uses server-assigned peerScopeKey rather than untrusted LLM sessionId.
 	[[nodiscard]] QJsonObject handleRpcObject(const QJsonObject &frame);
+	[[nodiscard]] QJsonObject handleRpcObjectForScope(
+		const QJsonObject &frame,
+		const QString &peerScopeKey);
 
 	// Convenience inspection helpers for Desktop UI / tests.
 	[[nodiscard]] std::vector<ApprovalTicket> listApprovals(bool pendingOnly = false);
@@ -135,19 +156,20 @@ private:
 	struct ClientConnection {
 		QLocalSocket *socket = nullptr;
 		FrameDecoder decoder;
+		QString peerScopeKey;
 	};
 
 	void onNewConnection();
 	void onClientReadyRead(QLocalSocket *socket);
 	void onClientDisconnected(QLocalSocket *socket);
 
-	[[nodiscard]] QJsonObject handleServerInfo(const QJsonValue &id);
-	[[nodiscard]] QJsonObject handlePolicyGet(const QJsonValue &id, const QJsonObject &params);
-	[[nodiscard]] QJsonObject handlePolicyEvaluate(const QJsonValue &id, const QJsonObject &params);
-	[[nodiscard]] QJsonObject handlePolicySetRule(const QJsonValue &id, const QJsonObject &params);
+	[[nodiscard]] QJsonObject handleServerInfo(const QJsonValue &id, const QString &peerScope);
+	[[nodiscard]] QJsonObject handlePolicyGet(const QJsonValue &id, const QJsonObject &params, const QString &peerScope);
+	[[nodiscard]] QJsonObject handlePolicyEvaluate(const QJsonValue &id, const QJsonObject &params, const QString &peerScope);
+	[[nodiscard]] QJsonObject handlePolicySetRule(const QJsonValue &id, const QJsonObject &params, const QString &peerScope);
 	[[nodiscard]] QJsonObject handleToolsList(const QJsonValue &id);
-	[[nodiscard]] QJsonObject handleToolsCall(const QJsonValue &id, const QJsonObject &params);
-	[[nodiscard]] QJsonObject handleApprovalsList(const QJsonValue &id, const QJsonObject &params);
+	[[nodiscard]] QJsonObject handleToolsCall(const QJsonValue &id, const QJsonObject &params, const QString &peerScope);
+	[[nodiscard]] QJsonObject handleApprovalsList(const QJsonValue &id, const QJsonObject &params, const QString &peerScope);
 	[[nodiscard]] QJsonObject handleApprovalsGet(const QJsonValue &id, const QJsonObject &params);
 	[[nodiscard]] QJsonObject handleApprovalsDecide(const QJsonValue &id, const QJsonObject &params);
 
@@ -177,6 +199,7 @@ private:
 	std::function<void(const DesignOperationResult &)> _onDesignChanged;
 	std::map<QLocalSocket*, std::unique_ptr<ClientConnection>> _clients;
 	std::vector<ApprovalTicket> _approvals;
+	quint64 _nextConnSeq = 1;
 };
 
 } // namespace Ayu::Mcp

@@ -2,6 +2,7 @@
 
 #include "ayu/features/omp_protocol.h"
 #include "ayu/features/telegram_mcp_design_adapter.h"
+#include "ayu/features/tern_handoff_core.h"
 #include "ayu/ui/obsidian_design.h"
 
 #include "api/api_common.h"
@@ -28,6 +29,7 @@
 #include "dialogs/dialogs_row.h"
 #include "history/history.h"
 #include "history/history_item.h"
+#include "history/history_item_components.h"
 #include "history/view/history_view_element.h"
 #include "main/main_session.h"
 #include "settings.h"
@@ -37,6 +39,7 @@
 #include <QtCore/QCoreApplication>
 #include <QtCore/QDateTime>
 #include <QtCore/QDir>
+#include <QtCore/QEventLoop>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
 #include <QtCore/QJsonArray>
@@ -174,6 +177,156 @@ constexpr size_t kMaxAssistantHistory = 100;
 	return 0;
 }
 
+[[nodiscard]] qint64 ParseReplyMsgIdParam(const QJsonObject &params) {
+	for (const auto &key : {
+			QStringLiteral("replyToMessageId"),
+			QStringLiteral("replyToMsgId"),
+			QStringLiteral("reply_to_msg_id"),
+			QStringLiteral("reply_to_message_id"),
+		}) {
+		const auto val = params.value(key);
+		if (val.isDouble()) {
+			return static_cast<qint64>(val.toDouble());
+		}
+		if (val.isString()) {
+			bool ok = false;
+			const auto parsed = val.toString().trimmed().toLongLong(&ok);
+			if (ok) {
+				return parsed;
+			}
+		}
+	}
+	return 0;
+}
+
+[[nodiscard]] qint64 ParseTopicRootIdParam(const QJsonObject &params) {
+	for (const auto &key : { QStringLiteral("topicRootId"), QStringLiteral("topic_root_id") }) {
+		const auto val = params.value(key);
+		if (val.isDouble()) {
+			return static_cast<qint64>(val.toDouble());
+		}
+		if (val.isString()) {
+			bool ok = false;
+			const auto parsed = val.toString().trimmed().toLongLong(&ok);
+			if (ok) {
+				return parsed;
+			}
+		}
+	}
+	return 0;
+}
+
+[[nodiscard]] QString ResolveForwardedFromName(not_null<HistoryItem*> item) {
+	const auto forwarded = item->Get<HistoryMessageForwarded>();
+	if (!forwarded) {
+		return {};
+	}
+	if (forwarded->originalSender) {
+		auto name = forwarded->originalSender->name();
+		if (!forwarded->originalPostAuthor.isEmpty()
+			&& forwarded->originalPostAuthor != name) {
+			name += QStringLiteral(" (%1)").arg(forwarded->originalPostAuthor);
+		}
+		return name;
+	}
+	if (forwarded->originalHiddenSenderInfo
+		&& !forwarded->originalHiddenSenderInfo->name.isEmpty()) {
+		return forwarded->originalHiddenSenderInfo->name;
+	}
+	if (!forwarded->originalPostAuthor.isEmpty()) {
+		return forwarded->originalPostAuthor;
+	}
+	return {};
+}
+
+[[nodiscard]] QString BuildMessageTgLink(
+		not_null<PeerData*> peer,
+		qint64 msgId,
+		qint64 topicRootId) {
+	const bool isChannel = peer->isChannel();
+	const bool isUser = peer->isUser();
+	return Ayu::TernHandoff::BuildTgDeepLink(
+		isChannel,
+		isChannel ? peerToChannel(peer->id).bare : 0,
+		isUser,
+		isUser ? peerToUser(peer->id).bare : 0,
+		peer->isChat() ? peerToChat(peer->id).bare : 0,
+		peer->username(),
+		msgId,
+		topicRootId);
+}
+
+[[nodiscard]] QString ResolveCachedMediaPathForSelected(
+		not_null<PeerData*> peer,
+		not_null<HistoryItem*> item) {
+	if (!item->allowsForward()) {
+		return {};
+	}
+	const auto media = item->media();
+	if (!media) {
+		return {};
+	}
+	if (const auto photo = media->photo()) {
+		const auto view = photo->createMediaView();
+		QByteArray rawBytes = view->imageBytes(Data::PhotoSize::Large);
+		QImage image;
+		if (!rawBytes.isEmpty()) {
+			image = QImage::fromData(rawBytes);
+		} else if (const auto *largeImg = view->image(Data::PhotoSize::Large)) {
+			image = largeImg->original();
+		}
+		if (image.isNull()) {
+			return {};
+		}
+		const auto mediaDir = DefaultMediaExportDir();
+		QDir().mkpath(mediaDir);
+		QFile::setPermissions(
+			mediaDir,
+			QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+		const bool isPng = rawBytes.startsWith(QByteArray("\x89PNG", 4));
+		const auto destPath = QDir(mediaDir).filePath(
+			QStringLiteral("telegram_%1_%2.%3")
+				.arg(peer->id.value)
+				.arg(item->id.bare)
+				.arg(isPng ? QStringLiteral("png") : QStringLiteral("jpg")));
+		if (QFileInfo::exists(destPath) && QFileInfo(destPath).size() > 0) {
+			return destPath;
+		}
+		QSaveFile out(destPath);
+		if (!out.open(QIODevice::WriteOnly)) {
+			return {};
+		}
+		bool saved = false;
+		if (!rawBytes.isEmpty()
+			&& (rawBytes.startsWith(QByteArray("\xFF\xD8\xFF", 3)) || isPng)) {
+			saved = (out.write(rawBytes) == rawBytes.size());
+		} else {
+			saved = image.save(&out, "JPEG", 92);
+		}
+		if (!saved || !out.commit()) {
+			out.cancelWriting();
+			return {};
+		}
+		return destPath;
+	}
+	if (const auto doc = media->document()) {
+		if (doc->forbidsFileSave()) {
+			return {};
+		}
+		const auto cachedPath = doc->filepath(true);
+		if (!cachedPath.isEmpty() && QFileInfo::exists(cachedPath)) {
+			return cachedPath;
+		}
+	}
+	return {};
+}
+
+struct LiveRuntimeHooks {
+	std::function<SelectedMessagesSnapshot()> getSelected;
+	std::function<QString(quint64 peerId, qint64 topicRootId)> getActiveComposerText;
+	std::function<void(quint64 peerId, qint64 topicRootId, std::optional<StagedDraftAttachment> attachment)> onDraftStaged;
+};
+
 [[nodiscard]] QString ResolveOmpBridgeScript() {
 	const auto candidates = QStringList{
 		QCoreApplication::applicationDirPath() + QStringLiteral("/omp-bridge/bridge.py"),
@@ -190,11 +343,13 @@ constexpr size_t kMaxAssistantHistory = 100;
 
 class LiveSessionBackend final : public TelegramMcpBackend {
 public:
-	explicit LiveSessionBackend(Main::Session *session)
-	: _session(session) {
+	explicit LiveSessionBackend(Main::Session *session, LiveRuntimeHooks hooks = {})
+	: _session(session)
+	, _hooks(std::move(hooks)) {
 	}
 
 	void detach() {
+		*_alive = false;
 		_session = nullptr;
 	}
 
@@ -318,6 +473,14 @@ public:
 					if (origSender && IsNeverPeer(origSender)) {
 						continue;
 					}
+					const auto forwardedFromName = ResolveForwardedFromName(item);
+					const bool isForwarded = (item->Get<HistoryMessageForwarded>() != nullptr);
+					const auto topicRootId = static_cast<qint64>(item->topicRootId().bare);
+					const auto rawReplyId = item->replyToId();
+					const auto replyToMessageId = (rawReplyId && rawReplyId != item->topicRootId())
+						? static_cast<qint64>(rawReplyId.bare)
+						: 0;
+					const auto msgIdVal = static_cast<qint64>(item->id.bare);
 					QString mediaType = QStringLiteral("none");
 					QString fileName;
 					bool hasMedia = false;
@@ -338,19 +501,24 @@ public:
 						}
 					}
 					QJsonObject row{
-						{ QStringLiteral("id"), static_cast<qint64>(item->id.bare) },
-						{ QStringLiteral("messageId"), static_cast<qint64>(item->id.bare) },
+						{ QStringLiteral("id"), msgIdVal },
+						{ QStringLiteral("messageId"), msgIdVal },
 						{ QStringLiteral("authorId"), static_cast<qint64>(from->id.value) },
 						{ QStringLiteral("author"), from->name() },
+						{ QStringLiteral("senderName"), from->name() },
 						{ QStringLiteral("fromSelf"), item->out() },
 						{ QStringLiteral("text"), item->originalText().text },
 						{ QStringLiteral("date"), static_cast<qint64>(item->date()) },
 						{ QStringLiteral("hasMedia"), hasMedia },
 						{ QStringLiteral("mediaType"), mediaType },
-						{ QStringLiteral("forwarded"), origSender != nullptr },
+						{ QStringLiteral("forwarded"), isForwarded },
 						{ QStringLiteral("forwardedFromId"), origSender
 							? static_cast<qint64>(origSender->id.value)
 							: 0 },
+						{ QStringLiteral("forwardedFromName"), forwardedFromName },
+						{ QStringLiteral("replyToMessageId"), replyToMessageId },
+						{ QStringLiteral("topicRootId"), topicRootId },
+						{ QStringLiteral("tgLink"), BuildMessageTgLink(peer, msgIdVal, topicRootId) },
 					};
 					if (!fileName.isEmpty()) {
 						row.insert(QStringLiteral("fileName"), fileName);
@@ -365,6 +533,134 @@ public:
 			{ QStringLiteral("peerId"), static_cast<qint64>(peer->id.value) },
 			{ QStringLiteral("title"), peer->name() },
 			{ QStringLiteral("chatType"), ChatTypeForPeer(peer) },
+			{ QStringLiteral("messages"), messages },
+		});
+	}
+
+	BackendCallResult getSelectedMessages() override {
+		if (!_session) {
+			return BackendCallResult::Fail(QStringLiteral("No active Telegram session"));
+		}
+		if (!_hooks.getSelected) {
+			return BackendCallResult::Ok({
+				{ QStringLiteral("chatId"), QString() },
+				{ QStringLiteral("peerTitle"), QString() },
+				{ QStringLiteral("messages"), QJsonArray() },
+			});
+		}
+		const auto snap = _hooks.getSelected();
+		if (snap.peerId == 0) {
+			return BackendCallResult::Ok({
+				{ QStringLiteral("chatId"), QString() },
+				{ QStringLiteral("peerTitle"), QString() },
+				{ QStringLiteral("messages"), QJsonArray() },
+			});
+		}
+		const auto peer = _session->data().peerLoaded(PeerId(snap.peerId));
+		if (!peer) {
+			return BackendCallResult::Ok({
+				{ QStringLiteral("chatId"), QString() },
+				{ QStringLiteral("peerTitle"), QString() },
+				{ QStringLiteral("messages"), QJsonArray() },
+			});
+		}
+		if (IsNeverPeer(peer)) {
+			return BackendCallResult::DeniedNever(
+				QStringLiteral("Blocked by Telegram MCP NEVER policy (777000)"));
+		}
+
+		std::vector<not_null<HistoryItem*>> items;
+		items.reserve(snap.msgIds.size());
+		for (const auto rawMsgId : snap.msgIds) {
+			if (const auto item = _session->data().message(FullMsgId(peer->id, MsgId(rawMsgId)))) {
+				items.push_back(item);
+			}
+		}
+		std::sort(items.begin(), items.end(), [](not_null<HistoryItem*> a, not_null<HistoryItem*> b) {
+			return a->id < b->id;
+		});
+
+		QJsonArray messages;
+		for (const auto item : items) {
+			const auto from = item->from();
+			if (IsNeverPeer(from)) {
+				continue;
+			}
+			const auto origSender = item->originalSender();
+			if (origSender && IsNeverPeer(origSender)) {
+				continue;
+			}
+			const auto msgIdVal = static_cast<qint64>(item->id.bare);
+			const auto topicRootId = static_cast<qint64>(item->topicRootId().bare);
+			const auto rawReplyId = item->replyToId();
+			const auto replyToMessageId = (rawReplyId && rawReplyId != item->topicRootId())
+				? static_cast<qint64>(rawReplyId.bare)
+				: 0;
+			const auto forwardedFromName = ResolveForwardedFromName(item);
+			const bool isForwarded = (item->Get<HistoryMessageForwarded>() != nullptr);
+			const auto tgLink = BuildMessageTgLink(peer, msgIdVal, topicRootId);
+
+			QString mediaType = QStringLiteral("none");
+			QString fileName;
+			bool hasMedia = false;
+			if (const auto media = item->media()) {
+				if (media->photo()) {
+					hasMedia = true;
+					mediaType = QStringLiteral("photo");
+				} else if (const auto doc = media->document()) {
+					hasMedia = true;
+					fileName = doc->filename();
+					if (doc->sticker()) {
+						mediaType = QStringLiteral("sticker");
+					} else if (doc->isVideoFile() || doc->isAnimation()) {
+						mediaType = QStringLiteral("video");
+					} else {
+						mediaType = QStringLiteral("document");
+					}
+				}
+			}
+			const auto mediaPath = hasMedia
+				? ResolveCachedMediaPathForSelected(peer, item)
+				: QString();
+
+			QJsonObject row{
+				{ QStringLiteral("id"), msgIdVal },
+				{ QStringLiteral("msgId"), msgIdVal },
+				{ QStringLiteral("messageId"), msgIdVal },
+				{ QStringLiteral("chatId"), QString::number(peer->id.value) },
+				{ QStringLiteral("peerTitle"), peer->name() },
+				{ QStringLiteral("authorId"), static_cast<qint64>(from->id.value) },
+				{ QStringLiteral("author"), from->name() },
+				{ QStringLiteral("senderName"), from->name() },
+				{ QStringLiteral("fromSelf"), item->out() },
+				{ QStringLiteral("forwarded"), isForwarded },
+				{ QStringLiteral("forwardedFromId"), origSender
+					? static_cast<qint64>(origSender->id.value)
+					: 0 },
+				{ QStringLiteral("forwardedFromName"), forwardedFromName },
+				{ QStringLiteral("replyToMessageId"), replyToMessageId },
+				{ QStringLiteral("topicRootId"), topicRootId },
+				{ QStringLiteral("text"), item->originalText().text },
+				{ QStringLiteral("date"), static_cast<qint64>(item->date()) },
+				{ QStringLiteral("hasMedia"), hasMedia },
+				{ QStringLiteral("mediaType"), mediaType },
+				{ QStringLiteral("mediaPath"), mediaPath },
+				{ QStringLiteral("tgLink"), tgLink },
+			};
+			if (!fileName.isEmpty()) {
+				row.insert(QStringLiteral("fileName"), fileName);
+			}
+			messages.push_back(row);
+		}
+
+		return BackendCallResult::Ok({
+			{ QStringLiteral("chatId"), QString::number(peer->id.value) },
+			{ QStringLiteral("peerId"), static_cast<qint64>(peer->id.value) },
+			{ QStringLiteral("peerTitle"), peer->name() },
+			{ QStringLiteral("title"), peer->name() },
+			{ QStringLiteral("chatType"), ChatTypeForPeer(peer) },
+			{ QStringLiteral("topicRootId"), snap.topicRootId },
+			{ QStringLiteral("count"), static_cast<int>(messages.size()) },
 			{ QStringLiteral("messages"), messages },
 		});
 	}
@@ -457,8 +753,52 @@ public:
 			return { validated, QString() };
 		};
 
+		const int waitTimeoutMs = std::clamp(
+			params.value(QStringLiteral("timeoutMs")).toInt(45000),
+			1000,
+			45000);
+		const auto fullId = item->fullId();
+		const auto peerIdVal = peer->id.value;
+		const auto alive = _alive;
+
 		if (const auto photo = media->photo()) {
 			const auto view = photo->createMediaView();
+			auto hasFullPhoto = [&] {
+				return !view->imageBytes(Data::PhotoSize::Large).isEmpty()
+					|| view->image(Data::PhotoSize::Large) != nullptr;
+			};
+			if (!hasFullPhoto() && !photo->failed(Data::PhotoSize::Large)) {
+				view->wanted(Data::PhotoSize::Large, Data::FileOrigin(fullId));
+				QEventLoop loop;
+				QTimer timeoutTimer;
+				timeoutTimer.setSingleShot(true);
+				QObject::connect(&timeoutTimer, &QTimer::timeout, &loop, &QEventLoop::quit);
+
+				QTimer pollTimer;
+				pollTimer.setInterval(250);
+				const auto checkDone = [&] {
+					if (!*alive || !_session || hasFullPhoto() || view->owner()->failed(Data::PhotoSize::Large)) {
+						loop.quit();
+					}
+				};
+				QObject::connect(&pollTimer, &QTimer::timeout, &loop, checkDone);
+
+				rpl::lifetime waitLifetime;
+				_session->downloaderTaskFinished(
+				) | rpl::on_next(checkDone, waitLifetime);
+
+				timeoutTimer.start(waitTimeoutMs);
+				pollTimer.start();
+				if (!hasFullPhoto() && !view->owner()->failed(Data::PhotoSize::Large)) {
+					loop.exec();
+				}
+				pollTimer.stop();
+				timeoutTimer.stop();
+				if (!*alive || !_session) {
+					return BackendCallResult::Fail(QStringLiteral("Telegram session detached during download_media"));
+				}
+			}
+
 			QByteArray rawBytes = view->imageBytes(Data::PhotoSize::Large);
 			QImage image;
 			if (!rawBytes.isEmpty()) {
@@ -475,12 +815,11 @@ public:
 				}
 			}
 			if (image.isNull()) {
-				view->wanted(Data::PhotoSize::Large, Data::FileOrigin(item->fullId()));
 				return BackendCallResult::Fail(
-					QStringLiteral("Photo is not cached locally yet; download started in AyuGram — retry download_media in a moment."));
+					QStringLiteral("Timed out waiting %1ms for photo download in AyuGram").arg(waitTimeoutMs));
 			}
 			const auto defaultName = QStringLiteral("telegram_%1_%2.jpg")
-				.arg(peer->id.value)
+				.arg(peerIdVal)
 				.arg(msgId);
 			const auto [destPath, pathErr] = buildDestPath(defaultName);
 			if (!pathErr.isEmpty()) {
@@ -508,7 +847,7 @@ public:
 			const auto fileSize = QFileInfo(destPath).size();
 			return BackendCallResult::Ok({
 				{ QStringLiteral("ok"), true },
-				{ QStringLiteral("chatId"), QString::number(peer->id.value) },
+				{ QStringLiteral("chatId"), QString::number(peerIdVal) },
 				{ QStringLiteral("messageId"), msgId },
 				{ QStringLiteral("path"), destPath },
 				{ QStringLiteral("mediaType"), QStringLiteral("photo") },
@@ -529,8 +868,9 @@ public:
 					: QStringLiteral("document"));
 			auto baseName = QFileInfo(doc->filename()).fileName().trimmed();
 			if (baseName.isEmpty()) {
-				baseName = QStringLiteral("telegram_%1_%2.bin").arg(peer->id.value).arg(msgId);
+				baseName = QStringLiteral("telegram_%1_%2.bin").arg(peerIdVal).arg(msgId);
 			}
+			const auto expectedSize = doc->size;
 			const auto [destPath, pathErr] = buildDestPath(baseName);
 			if (!pathErr.isEmpty()) {
 				return BackendCallResult::Fail(pathErr);
@@ -547,7 +887,7 @@ public:
 				}
 				return BackendCallResult::Ok({
 					{ QStringLiteral("ok"), true },
-					{ QStringLiteral("chatId"), QString::number(peer->id.value) },
+					{ QStringLiteral("chatId"), QString::number(peerIdVal) },
 					{ QStringLiteral("messageId"), msgId },
 					{ QStringLiteral("path"), destPath },
 					{ QStringLiteral("mediaType"), mType },
@@ -555,11 +895,74 @@ public:
 					{ QStringLiteral("bytes"), static_cast<qint64>(QFileInfo(destPath).size()) },
 				});
 			}
-			doc->save(Data::FileOrigin(item->fullId()), destPath);
-			if (QFileInfo::exists(destPath) && QFileInfo(destPath).size() == doc->size) {
+
+			doc->save(Data::FileOrigin(fullId), destPath);
+			auto docReady = [&] {
+				const QFileInfo fi(destPath);
+				if (!fi.exists()) {
+					return false;
+				}
+				if (expectedSize > 0 && fi.size() < expectedSize) {
+					return false;
+				}
+				if (_session) {
+					if (const auto curItem = _session->data().message(fullId)) {
+						if (const auto curMedia = curItem->media()) {
+							if (const auto curDoc = curMedia->document(); curDoc && curDoc->loading()) {
+								return false;
+							}
+						}
+					}
+				}
+				return true;
+			};
+			auto docAborted = [&] {
+				if (!*alive || !_session) return true;
+				if (const auto curItem = _session->data().message(fullId)) {
+					if (const auto curMedia = curItem->media()) {
+						if (const auto curDoc = curMedia->document()) {
+							return curDoc->cancelled();
+						}
+					}
+				}
+				return false;
+			};
+
+			if (!docReady() && !docAborted()) {
+				QEventLoop loop;
+				QTimer timeoutTimer;
+				timeoutTimer.setSingleShot(true);
+				QObject::connect(&timeoutTimer, &QTimer::timeout, &loop, &QEventLoop::quit);
+
+				QTimer pollTimer;
+				pollTimer.setInterval(250);
+				const auto checkDone = [&] {
+					if (docReady() || docAborted()) {
+						loop.quit();
+					}
+				};
+				QObject::connect(&pollTimer, &QTimer::timeout, &loop, checkDone);
+
+				rpl::lifetime waitLifetime;
+				_session->downloaderTaskFinished(
+				) | rpl::on_next(checkDone, waitLifetime);
+
+				timeoutTimer.start(waitTimeoutMs);
+				pollTimer.start();
+				if (!docReady() && !docAborted()) {
+					loop.exec();
+				}
+				pollTimer.stop();
+				timeoutTimer.stop();
+				if (!*alive || !_session) {
+					return BackendCallResult::Fail(QStringLiteral("Telegram session detached during download_media"));
+				}
+			}
+
+			if (docReady()) {
 				return BackendCallResult::Ok({
 					{ QStringLiteral("ok"), true },
-					{ QStringLiteral("chatId"), QString::number(peer->id.value) },
+					{ QStringLiteral("chatId"), QString::number(peerIdVal) },
 					{ QStringLiteral("messageId"), msgId },
 					{ QStringLiteral("path"), destPath },
 					{ QStringLiteral("mediaType"), mType },
@@ -568,10 +971,106 @@ public:
 				});
 			}
 			return BackendCallResult::Fail(
-				QStringLiteral("Document is not cached locally yet; download started to %1 — retry download_media in a moment.").arg(destPath));
+				QStringLiteral("Timed out waiting %1ms for document download to %2").arg(waitTimeoutMs).arg(destPath));
 		}
 
 		return BackendCallResult::Fail(QStringLiteral("Message #%1 has unsupported media type").arg(msgId));
+	}
+
+	BackendCallResult stageReplyDraft(const QJsonObject &params) override {
+		if (!_session) {
+			return BackendCallResult::Fail(QStringLiteral("No active Telegram session"));
+		}
+		const auto chatId = ExtractTargetContext(params).chatId;
+		const auto text = params.value(QStringLiteral("text")).toString();
+		const auto peer = ResolvePeer(_session, chatId);
+		if (!peer) {
+			return BackendCallResult::Fail(QStringLiteral("Chat not found: %1").arg(chatId));
+		}
+		if (IsNeverPeer(peer)) {
+			return BackendCallResult::DeniedNever(
+				QStringLiteral("Blocked by Telegram MCP NEVER policy"));
+		}
+		const auto topicRootIdVal = ParseTopicRootIdParam(params);
+		const auto topicRootId = topicRootIdVal > 0 ? MsgId(topicRootIdVal) : MsgId();
+		const auto replyMsgId = ParseReplyMsgIdParam(params);
+		const bool force = params.value(QStringLiteral("force")).toBool(false);
+		const auto attachmentPath = params.value(QStringLiteral("attachmentPath")).toString().trimmed();
+
+		const auto history = _session->data().history(peer);
+
+		// Non-clobber guard: refuse to overwrite an existing non-empty user draft
+		// (checking both persisted localDraft and live active composer field)
+		// unless force: true is explicitly passed.
+		if (!force) {
+			const auto *existingDraft = history->localDraft(topicRootId, PeerId());
+			if (existingDraft && !existingDraft->textWithTags.text.trimmed().isEmpty()) {
+				return BackendCallResult::Fail(QStringLiteral("existing_draft_present"));
+			}
+			if (_hooks.getActiveComposerText) {
+				const auto liveText = _hooks.getActiveComposerText(peer->id.value, topicRootId.bare);
+				if (!liveText.trimmed().isEmpty()) {
+					return BackendCallResult::Fail(QStringLiteral("existing_draft_present"));
+				}
+			}
+		}
+
+		std::optional<StagedDraftAttachment> stagedAttachment;
+		if (!attachmentPath.isEmpty()) {
+			QString resolvedPath;
+			QString pathErr;
+			if (!ValidateSafeStagingAttachmentPath(attachmentPath, &resolvedPath, &pathErr)) {
+				return BackendCallResult::Fail(pathErr);
+			}
+			const QFileInfo fi(resolvedPath);
+			stagedAttachment = StagedDraftAttachment{
+				.peerId = peer->id.value,
+				.topicRootId = topicRootId.bare,
+				.filePath = resolvedPath,
+				.fileName = fi.fileName(),
+				.bytes = fi.size(),
+			};
+		}
+
+		auto reply = FullReplyTo{
+			.topicRootId = topicRootId,
+		};
+		if (replyMsgId > 0) {
+			reply.messageId = FullMsgId(peer->id, MsgId(replyMsgId));
+		}
+		const auto cursor = MessageCursor(
+			int(text.size()),
+			int(text.size()),
+			Ui::kQFixedMax);
+
+		// Strictly local unsent draft ONLY — NEVER calls saveDraftToCloudDelayed!
+		history->setLocalDraft(std::make_unique<Data::Draft>(
+			TextWithTags{ text, {} },
+			reply,
+			SuggestOptions(),
+			cursor,
+			Data::WebPageDraft()));
+		history->clearLocalEditDraft(topicRootId, PeerId());
+
+		if (_hooks.onDraftStaged) {
+			_hooks.onDraftStaged(peer->id.value, topicRootId.bare, stagedAttachment);
+		}
+
+		QJsonObject result{
+			{ QStringLiteral("staged"), true },
+			{ QStringLiteral("localOnly"), true },
+			{ QStringLiteral("cloudSynced"), false },
+			{ QStringLiteral("chatId"), QString::number(peer->id.value) },
+			{ QStringLiteral("chatTitle"), peer->name() },
+			{ QStringLiteral("replyToMessageId"), replyMsgId },
+			{ QStringLiteral("topicRootId"), topicRootIdVal },
+			{ QStringLiteral("attachmentStaged"), stagedAttachment.has_value() },
+		};
+		if (stagedAttachment.has_value()) {
+			result.insert(QStringLiteral("attachmentPath"), stagedAttachment->filePath);
+			result.insert(QStringLiteral("attachmentName"), stagedAttachment->fileName);
+		}
+		return BackendCallResult::Ok(std::move(result));
 	}
 
 	BackendCallResult createDraft(const QJsonObject &params) override {
@@ -790,6 +1289,8 @@ public:
 
 private:
 	Main::Session *_session = nullptr;
+	LiveRuntimeHooks _hooks;
+	std::shared_ptr<bool> _alive = std::make_shared<bool>(true);
 };
 
 } // namespace
@@ -938,6 +1439,12 @@ struct Runtime::Impl {
 	QString lastSocketError;
 	QJsonObject lastDesignDiff;
 	int lastDesignRevision = 0;
+
+	// UI hooks & local-only staged draft state (zero Telegram cloud sync)
+	std::function<SelectedMessagesSnapshot()> selectedMessagesProvider;
+	std::function<QString(quint64, qint64)> activeComposerTextProvider;
+	std::map<std::pair<quint64, qint64>, StagedDraftAttachment> stagedAttachments;
+	std::set<std::pair<quint64, qint64>> localOnlyStagedDrafts;
 
 	// Local AI Assistant v2 multi-thread state (<workdir>/ai-assistant/, never synced to Telegram)
 	QString assistantRoot;
@@ -1594,7 +2101,32 @@ void Runtime::attachSession(Main::Session *session) {
 	detachSession(nullptr);
 
 	_impl->session = session;
-	_impl->backend = std::make_shared<LiveSessionBackend>(session);
+	LiveRuntimeHooks hooks{
+		.getSelected = [this]() -> SelectedMessagesSnapshot {
+			return _impl->selectedMessagesProvider
+				? _impl->selectedMessagesProvider()
+				: SelectedMessagesSnapshot{};
+		},
+		.getActiveComposerText = [this](quint64 peerId, qint64 topicRootId) -> QString {
+			return _impl->activeComposerTextProvider
+				? _impl->activeComposerTextProvider(peerId, topicRootId)
+				: QString();
+		},
+		.onDraftStaged = [this](
+				quint64 peerId,
+				qint64 topicRootId,
+				std::optional<StagedDraftAttachment> attachment) {
+			const auto key = std::make_pair(peerId, topicRootId);
+			_impl->localOnlyStagedDrafts.insert(key);
+			if (attachment.has_value()) {
+				_impl->stagedAttachments[key] = std::move(*attachment);
+			} else {
+				_impl->stagedAttachments.erase(key);
+			}
+			Q_EMIT stagedDraftChanged(peerId, topicRootId);
+		},
+	};
+	_impl->backend = std::make_shared<LiveSessionBackend>(session, std::move(hooks));
 	_impl->server->setBackend(_impl->backend);
 	_impl->loadThreads();
 	_impl->loadLoops();
@@ -1657,6 +2189,39 @@ QString Runtime::lastSocketError() const {
 
 TelegramMcpServer *Runtime::server() {
 	return _impl->server.get();
+}
+
+void Runtime::setSelectedMessagesProvider(std::function<SelectedMessagesSnapshot()> provider) {
+	_impl->selectedMessagesProvider = std::move(provider);
+}
+
+void Runtime::setActiveComposerTextProvider(
+		std::function<QString(quint64 peerId, qint64 topicRootId)> provider) {
+	_impl->activeComposerTextProvider = std::move(provider);
+}
+
+std::optional<StagedDraftAttachment> Runtime::stagedAttachment(
+		quint64 peerId,
+		qint64 topicRootId) const {
+	const auto it = _impl->stagedAttachments.find(std::make_pair(peerId, topicRootId));
+	if (it == _impl->stagedAttachments.end()) {
+		return std::nullopt;
+	}
+	return it->second;
+}
+
+void Runtime::clearStagedAttachment(quint64 peerId, qint64 topicRootId) {
+	if (_impl->stagedAttachments.erase(std::make_pair(peerId, topicRootId)) > 0) {
+		Q_EMIT stagedDraftChanged(peerId, topicRootId);
+	}
+}
+
+bool Runtime::isLocalOnlyStagedDraft(quint64 peerId, qint64 topicRootId) const {
+	return _impl->localOnlyStagedDrafts.contains(std::make_pair(peerId, topicRootId));
+}
+
+void Runtime::clearLocalOnlyStagedDraft(quint64 peerId, qint64 topicRootId) {
+	_impl->localOnlyStagedDrafts.erase(std::make_pair(peerId, topicRootId));
 }
 
 std::vector<AssistantThread> Runtime::threads() const {
@@ -2248,7 +2813,7 @@ InjectionGuardStatus Runtime::injectionGuardState() const {
 	}
 	const auto &pol = _impl->server->policy();
 	st.enabled = pol.injectionGuardEnabled();
-	st.tainted = pol.isSessionTainted();
+	st.tainted = pol.hasAnyTaintedScope();
 	const auto &records = pol.taintRecords();
 	st.taintCount = static_cast<int>(records.size());
 	if (!records.empty()) {

@@ -225,7 +225,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ayu/features/filters/filters_cache_controller.h"
 #include "ayu/utils/telegram_helpers.h"
 #include "ayu/features/message_shot/message_shot.h"
+#include "ayu/features/telegram_mcp_runtime.h"
 #include "ayu/features/tern_handoff.h"
+#include "ayu/ui/staged_attachment_bar.h"
 #include "ayu/features/forward/ayu_forward.h"
 #include "boxes/abstract_box.h"
 
@@ -460,6 +462,18 @@ HistoryWidget::HistoryWidget(
 		}
 		return (result == Result::Appended);
 	});
+
+	QObject::connect(
+		&Ayu::Mcp::Runtime::Instance(),
+		&Ayu::Mcp::Runtime::stagedDraftChanged,
+		this,
+		[this](quint64 peerId, qint64 topicRootId) {
+			if (!_history || topicRootId != 0 || _history->peer->id.value != peerId) {
+				return;
+			}
+			applyDraft(FieldHistoryAction::NewEntry);
+			refreshStagedAttachmentBar();
+		});
 
 	_fieldBarCancel->addClickHandler([=] { cancelFieldAreaState(); });
 	_send->addClickHandler([=] { sendButtonClicked(); });
@@ -1740,6 +1754,10 @@ void HistoryWidget::sendTextAsFile(
 		if (!currentReplyTo.messageId && replyTo().messageId) {
 			cancelReply();
 		}
+		if (_peer) {
+			Ayu::Mcp::Runtime::Instance().clearStagedAttachment(_peer->id.value, 0);
+			Ayu::Mcp::Runtime::Instance().clearLocalOnlyStagedDraft(_peer->id.value, 0);
+		}
 		sendingFilesConfirmed(std::move(bundle), options);
 	}));
 	box->setCancelledCallback(crl::guard(this, [=] {
@@ -2428,9 +2446,62 @@ void HistoryWidget::fieldChanged() {
 	if (!_peer || !(_textUpdateEvents & TextUpdateEvent::SaveDraft)) {
 		return;
 	}
+	Ayu::Mcp::Runtime::Instance().clearLocalOnlyStagedDraft(_peer->id.value, 0);
 
 	_saveDraftText = true;
 	saveDraft(true);
+}
+
+QString HistoryWidget::currentComposeText() const {
+	return _field ? _field->getLastText() : QString();
+}
+
+void HistoryWidget::refreshStagedAttachmentBar() {
+	if (!_peer || !_history) {
+		if (_stagedAttachmentBar) {
+			_stagedAttachmentBar->hide();
+			_stagedAttachmentBar.reset();
+			updateControlsGeometry();
+		}
+		return;
+	}
+	const auto staged = Ayu::Mcp::Runtime::Instance().stagedAttachment(_peer->id.value, 0);
+	if (!staged.has_value()) {
+		if (_stagedAttachmentBar) {
+			_stagedAttachmentBar->hide();
+			_stagedAttachmentBar.reset();
+			updateControlsGeometry();
+		}
+		return;
+	}
+	if (!_stagedAttachmentBar) {
+		_stagedAttachmentBar = std::make_unique<Ayu::StagedAttachmentBar>(this);
+		_stagedAttachmentBar->setOnAttach([this](const QString &path) {
+			if (!path.isEmpty()) {
+				confirmSendingFiles(QStringList{ path });
+			}
+		});
+		_stagedAttachmentBar->setOnDismiss([this] {
+			if (_peer) {
+				Ayu::Mcp::Runtime::Instance().clearStagedAttachment(_peer->id.value, 0);
+			}
+		});
+	}
+	_stagedAttachmentBar->setAttachment(staged->filePath, staged->fileName, staged->bytes);
+	const bool canShow = !_showAnimation
+		&& (editingMessage() || _canSendMessages)
+		&& !isChoosingTheme()
+		&& !isSearching()
+		&& !isBlocked()
+		&& !isJoinChannel()
+		&& !isMuteUnmute()
+		&& !isBotStart()
+		&& !isReportMessages();
+	_stagedAttachmentBar->setVisible(canShow);
+	if (canShow) {
+		_stagedAttachmentBar->raise();
+	}
+	updateControlsGeometry();
 }
 
 void HistoryWidget::saveDraftDelayed() {
@@ -3104,6 +3175,7 @@ bool HistoryWidget::applyDraft(FieldHistoryAction fieldHistoryAction) {
 			updateControlsGeometry();
 		}
 		refreshTopBarActiveChat();
+		refreshStagedAttachmentBar();
 		return true;
 	}
 
@@ -3159,6 +3231,7 @@ bool HistoryWidget::applyDraft(FieldHistoryAction fieldHistoryAction) {
 			_preview->apply(draft->webpage, false);
 		}
 	}
+	refreshStagedAttachmentBar();
 	return true;
 }
 
@@ -3351,6 +3424,7 @@ void HistoryWidget::showHistory(
 		_groupCallBar = nullptr;
 		_requestsBar = nullptr;
 		_chooseTheme = nullptr;
+		_stagedAttachmentBar.reset();
 		_membersDropdown.destroy();
 		_scrollToAnimation.stop();
 
@@ -5803,6 +5877,9 @@ void HistoryWidget::hideChildWidgets() {
 	if (_businessBotStatus) {
 		_businessBotStatus->hide();
 	}
+	if (_stagedAttachmentBar) {
+		_stagedAttachmentBar->hide();
+	}
 	hideChildren();
 }
 
@@ -5896,7 +5973,11 @@ void HistoryWidget::sendVoice(const VoiceToSend &data) {
 void HistoryWidget::send(Api::SendOptions options) {
 	if (!_history) {
 		return;
-	} else if (_editMsgId) {
+	}
+	if (_peer) {
+		Ayu::Mcp::Runtime::Instance().clearLocalOnlyStagedDraft(_peer->id.value, 0);
+	}
+	if (_editMsgId) {
 		saveEditMessage({});
 		return;
 	} else if (const auto page = shownRichMessage()) {
@@ -7759,6 +7840,22 @@ void HistoryWidget::moveFieldControls() {
 	_fieldBarCancel->moveToRight(
 		0,
 		_field->y() - st::historySendPadding - obsidianPadY - _fieldBarCancel->height());
+	if (_stagedAttachmentBar && !_stagedAttachmentBar->isHidden()) {
+		const auto replyBarH = (_editMsgId
+			|| replyTo()
+			|| readyToForward()
+			|| _previewDrawPreview
+			|| _suggestOptions)
+			? st::historyReplyHeight
+			: 0;
+		const auto barTop = _field->y()
+			- st::historySendPadding
+			- obsidianPadY
+			- replyBarH
+			- _stagedAttachmentBar->height();
+		_stagedAttachmentBar->setGeometry(0, barTop, width(), _stagedAttachmentBar->height());
+		_stagedAttachmentBar->raise();
+	}
 	if (_inlineResults) {
 		_inlineResults->moveBottom(_field->y() - st::historySendPadding - obsidianPadY);
 	}
@@ -8136,6 +8233,10 @@ bool HistoryWidget::confirmSendingFiles(
 			FullReplyTo currentReplyTo) {
 		if (!currentReplyTo.messageId && replyTo().messageId) {
 			cancelReply();
+		}
+		if (_peer) {
+			Ayu::Mcp::Runtime::Instance().clearStagedAttachment(_peer->id.value, 0);
+			Ayu::Mcp::Runtime::Instance().clearLocalOnlyStagedDraft(_peer->id.value, 0);
 		}
 		sendingFilesConfirmed(std::move(bundle), options);
 	}));
@@ -8774,6 +8875,9 @@ void HistoryWidget::updateHistoryGeometry(
 			|| _previewDrawPreview
 			|| _suggestOptions) {
 			newScrollHeight -= st::historyReplyHeight;
+		}
+		if (_stagedAttachmentBar && !_stagedAttachmentBar->isHidden()) {
+			newScrollHeight -= _stagedAttachmentBar->height();
 		}
 		if (_kbShown) {
 			newScrollHeight -= _kbScroll->height();

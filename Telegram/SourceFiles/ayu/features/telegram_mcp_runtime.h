@@ -10,7 +10,9 @@
 #include <QtCore/QString>
 #include <QtCore/QStringList>
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace Main {
@@ -94,6 +96,20 @@ struct InjectionGuardStatus {
 	QString lastReason = {};
 };
 
+struct SelectedMessagesSnapshot {
+	quint64 peerId = 0;
+	qint64 topicRootId = 0;
+	std::vector<qint64> msgIds;
+};
+
+struct StagedDraftAttachment {
+	quint64 peerId = 0;
+	qint64 topicRootId = 0;
+	QString filePath;
+	QString fileName;
+	qint64 bytes = 0;
+};
+
 class Runtime final : public QObject {
 	Q_OBJECT
 
@@ -110,6 +126,16 @@ public:
 	[[nodiscard]] bool isSocketListening() const;
 	[[nodiscard]] QString lastSocketError() const;
 	[[nodiscard]] TelegramMcpServer *server();
+
+	// UI hooks for get_selected_messages and strictly local stage_reply_draft
+	void setSelectedMessagesProvider(std::function<SelectedMessagesSnapshot()> provider);
+	void setActiveComposerTextProvider(std::function<QString(quint64 peerId, qint64 topicRootId)> provider);
+	[[nodiscard]] std::optional<StagedDraftAttachment> stagedAttachment(
+		quint64 peerId,
+		qint64 topicRootId = 0) const;
+	void clearStagedAttachment(quint64 peerId, qint64 topicRootId = 0);
+	[[nodiscard]] bool isLocalOnlyStagedDraft(quint64 peerId, qint64 topicRootId = 0) const;
+	void clearLocalOnlyStagedDraft(quint64 peerId, qint64 topicRootId = 0);
 
 	// Multi-thread persistence (<workdir>/ai-assistant/threads.json)
 	[[nodiscard]] std::vector<AssistantThread> threads() const;
@@ -220,6 +246,7 @@ Q_SIGNALS:
 	void threadsChanged();
 	void contextChanged();
 	void loopsChanged();
+	void stagedDraftChanged(quint64 peerId, qint64 topicRootId);
 
 private:
 	explicit Runtime(QObject *parent = nullptr);

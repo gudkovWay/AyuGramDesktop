@@ -115,6 +115,7 @@ public:
 	[[nodiscard]] bool injectionGuardEnabled() const;
 	[[nodiscard]] bool isSessionTainted(
 		const QString &sessionId = QStringLiteral("default")) const;
+	[[nodiscard]] bool hasAnyTaintedScope() const;
 
 	void recordUntrustedRead(
 		const QString &sessionId,
@@ -140,13 +141,13 @@ private:
 		PolicyTier tier = PolicyTier::Ask;
 		bool locked = false;
 		bool mutating = false;
+		bool localOnly = false;
 	};
 
 	static int tierStrictness(PolicyTier tier);
 
 	std::vector<RuleEntry> _rules;
 	bool _injectionGuardEnabled = true;
-	bool _globalTainted = false;
 	std::set<QString> _taintedSessions;
 	std::vector<TaintRecord> _taintRecords;
 };

@@ -5,6 +5,7 @@
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
 #include <QtCore/QJsonArray>
+#include <QtCore/QPointer>
 #include <QtCore/QUuid>
 
 #include <algorithm>
@@ -21,23 +22,101 @@ namespace Ayu::Mcp {
 namespace {
 
 constexpr size_t kMaxApprovalHistory = 256;
+constexpr qint64 kMaxStagingAttachmentBytes = 20 * 1024 * 1024;
 
-bool VerifyPeerCredentials(QLocalSocket *socket) {
+struct PeerCredentials {
+	bool ok = false;
+	qint64 pid = 0;
+};
+
+PeerCredentials VerifyPeerCredentials(QLocalSocket *socket) {
 #if defined(Q_OS_LINUX)
 	const auto fd = socket->socketDescriptor();
 	if (fd < 0) {
-		return false;
+		return {};
 	}
 	ucred cred{};
 	socklen_t len = sizeof(cred);
 	if (::getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &len) != 0) {
-		return false;
+		return {};
 	}
-	return cred.uid == ::geteuid();
+	if (cred.uid != ::geteuid()) {
+		return {};
+	}
+	return { true, static_cast<qint64>(cred.pid) };
 #else
 	Q_UNUSED(socket);
-	return true;
+	return { true, 0 };
 #endif
+}
+
+QString ReadProcStartTimeTicks(qint64 pid) {
+#if defined(Q_OS_LINUX)
+	if (pid <= 0) {
+		return {};
+	}
+	QFile statFile(QStringLiteral("/proc/%1/stat").arg(pid));
+	if (!statFile.open(QIODevice::ReadOnly)) {
+		return {};
+	}
+	const auto data = statFile.read(4096);
+	const int rparen = data.lastIndexOf(')');
+	if (rparen < 0 || rparen + 2 >= data.size()) {
+		return {};
+	}
+	// Fields after ") ": field 3 is state (index 0), field 22 is starttime (index 19).
+	const auto fields = data.mid(rparen + 2).trimmed().split(' ');
+	if (fields.size() > 19) {
+		return QString::fromLatin1(fields[19]);
+	}
+#else
+	Q_UNUSED(pid);
+#endif
+	return {};
+}
+
+QString BuildServerPeerScopeKey(qint64 peerPid, quint64 connSeq) {
+#if defined(Q_OS_LINUX)
+	const auto selfPid = static_cast<qint64>(::getpid());
+	if (peerPid > 0 && peerPid != selfPid) {
+		const auto startTicks = ReadProcStartTimeTicks(peerPid);
+		if (!startTicks.isEmpty()) {
+			return QStringLiteral("pid:%1:%2").arg(peerPid).arg(startTicks);
+		}
+		return QStringLiteral("pid:%1").arg(peerPid);
+	}
+#else
+	Q_UNUSED(peerPid);
+#endif
+	return QStringLiteral("conn:%1").arg(connSeq);
+}
+
+bool IsSensitiveFilesystemPath(const QString &resolved, QString *errorOut) {
+	const auto segments = resolved.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+	for (const auto &seg : segments) {
+		const auto lower = seg.toLower();
+		if (lower == QStringLiteral("tdata")
+			|| lower == QStringLiteral(".ssh")
+			|| lower == QStringLiteral(".gnupg")
+			|| lower == QStringLiteral(".aws")
+			|| lower == QStringLiteral(".kube")
+			|| lower == QStringLiteral("keyrings")
+			|| lower == QStringLiteral(".mozilla")) {
+			if (errorOut) {
+				*errorOut = QStringLiteral("Refusing access to sensitive directory (%1)").arg(seg);
+			}
+			return true;
+		}
+	}
+	if (resolved.contains(QStringLiteral("/.config/systemd"), Qt::CaseInsensitive)
+		|| resolved.contains(QStringLiteral("/.config/google-chrome"), Qt::CaseInsensitive)
+		|| resolved.contains(QStringLiteral("/.config/chromium"), Qt::CaseInsensitive)) {
+		if (errorOut) {
+			*errorOut = QStringLiteral("Refusing access to sensitive config directory");
+		}
+		return true;
+	}
+	return false;
 }
 
 bool RemoveStaleSocketIfSafe(const QString &socketPath, QString *errorOut) {
@@ -217,34 +296,81 @@ bool ValidateSafeMediaSavePath(
 		return false;
 	}
 
-	// Block sensitive directories anywhere in the path.
-	const auto segments = resolved.split(QLatin1Char('/'), Qt::SkipEmptyParts);
-	for (const auto &seg : segments) {
-		const auto lower = seg.toLower();
-		if (lower == QStringLiteral("tdata")
-			|| lower == QStringLiteral(".ssh")
-			|| lower == QStringLiteral(".gnupg")
-			|| lower == QStringLiteral(".aws")
-			|| lower == QStringLiteral(".kube")
-			|| lower == QStringLiteral("keyrings")
-			|| lower == QStringLiteral(".mozilla")) {
-			if (errorOut) {
-				*errorOut = QStringLiteral("Refusing to export media into sensitive directory (%1)").arg(seg);
-			}
-			return false;
-		}
-	}
-	if (resolved.contains(QStringLiteral("/.config/systemd"), Qt::CaseInsensitive)
-		|| resolved.contains(QStringLiteral("/.config/google-chrome"), Qt::CaseInsensitive)
-		|| resolved.contains(QStringLiteral("/.config/chromium"), Qt::CaseInsensitive)) {
-		if (errorOut) {
-			*errorOut = QStringLiteral("Refusing to export media into sensitive config directory");
-		}
+	if (IsSensitiveFilesystemPath(resolved, errorOut)) {
 		return false;
 	}
 
 	if (resolvedOut) {
 		*resolvedOut = resolved;
+	}
+	return true;
+}
+
+bool ValidateSafeStagingAttachmentPath(
+		const QString &filePath,
+		QString *resolvedOut,
+		QString *errorOut) {
+	const auto trimmed = filePath.trimmed();
+	if (trimmed.isEmpty() || trimmed.contains(QChar('\0'))) {
+		if (errorOut) *errorOut = QStringLiteral("Invalid attachmentPath");
+		return false;
+	}
+
+	auto expanded = trimmed;
+	if (expanded == QStringLiteral("~")) {
+		expanded = QDir::homePath();
+	} else if (expanded.startsWith(QStringLiteral("~/"))) {
+		expanded = QDir::homePath() + expanded.mid(1);
+	}
+
+	const QFileInfo fi(expanded);
+	if (!fi.exists() || !fi.isFile() || !fi.isReadable()) {
+		if (errorOut) {
+			*errorOut = QStringLiteral("attachmentPath does not exist or is not a readable regular file: %1")
+				.arg(trimmed);
+		}
+		return false;
+	}
+	if (fi.size() <= 0 || fi.size() > kMaxStagingAttachmentBytes) {
+		if (errorOut) {
+			*errorOut = QStringLiteral("attachmentPath size is out of bounds (must be 1..20 MiB)");
+		}
+		return false;
+	}
+
+	const auto canonical = QDir::cleanPath(fi.canonicalFilePath());
+	if (canonical.isEmpty()) {
+		if (errorOut) *errorOut = QStringLiteral("Failed to canonicalize attachmentPath");
+		return false;
+	}
+
+	const auto isWithin = [](const QString &path, const QString &root) {
+		if (root.isEmpty()) return false;
+		if (path == root) return true;
+		const auto prefix = root.endsWith(QLatin1Char('/')) ? root : (root + QLatin1Char('/'));
+		return path.startsWith(prefix);
+	};
+
+	const auto homeDir = QDir::cleanPath(QFileInfo(QDir::homePath()).canonicalFilePath());
+	const auto runtimeDir = QDir::cleanPath(
+		QFileInfo(qEnvironmentVariable("XDG_RUNTIME_DIR").trimmed()).canonicalFilePath());
+	const auto tmpDir = QDir::cleanPath(QFileInfo(QStringLiteral("/tmp")).canonicalFilePath());
+
+	if (!isWithin(canonical, homeDir)
+		&& !isWithin(canonical, runtimeDir)
+		&& !isWithin(canonical, tmpDir)) {
+		if (errorOut) {
+			*errorOut = QStringLiteral("attachmentPath must reside under $HOME, $XDG_RUNTIME_DIR, or /tmp");
+		}
+		return false;
+	}
+
+	if (IsSensitiveFilesystemPath(canonical, errorOut)) {
+		return false;
+	}
+
+	if (resolvedOut) {
+		*resolvedOut = canonical;
 	}
 	return true;
 }
@@ -461,13 +587,15 @@ qint64 TelegramMcpServer::nowMs() const {
 
 void TelegramMcpServer::onNewConnection() {
 	while (auto *socket = _server.nextPendingConnection()) {
-		if (!VerifyPeerCredentials(socket)) {
+		const auto creds = VerifyPeerCredentials(socket);
+		if (!creds.ok) {
 			socket->abort();
 			socket->deleteLater();
 			continue;
 		}
 		auto conn = std::make_unique<ClientConnection>();
 		conn->socket = socket;
+		conn->peerScopeKey = BuildServerPeerScopeKey(creds.pid, _nextConnSeq++);
 		_clients.emplace(socket, std::move(conn));
 		QObject::connect(socket, &QLocalSocket::readyRead, this, [this, socket] {
 			onClientReadyRead(socket);
@@ -483,9 +611,9 @@ void TelegramMcpServer::onClientReadyRead(QLocalSocket *socket) {
 	if (it == _clients.end()) {
 		return;
 	}
-	auto &conn = *it->second;
-	const auto frames = conn.decoder.append(socket->readAll());
-	if (conn.decoder.failed()) {
+	const auto peerScope = it->second->peerScopeKey;
+	const auto frames = it->second->decoder.append(socket->readAll());
+	if (it->second->decoder.failed()) {
 		const auto err = MakeRpcError(
 			QJsonValue::Null,
 			kRpcParseError,
@@ -495,13 +623,19 @@ void TelegramMcpServer::onClientReadyRead(QLocalSocket *socket) {
 		socket->disconnectFromServer();
 		return;
 	}
+	QPointer<QLocalSocket> weakSocket(socket);
 	for (const auto &frame : frames) {
-		const auto response = handleRpcObject(frame);
+		const auto response = handleRpcObjectForScope(frame, peerScope);
+		if (!weakSocket || !_clients.contains(socket)) {
+			return;
+		}
 		if (!response.isEmpty()) {
 			socket->write(EncodeNdjsonFrame(response));
 		}
 	}
-	socket->flush();
+	if (weakSocket && _clients.contains(socket)) {
+		socket->flush();
+	}
 }
 
 void TelegramMcpServer::onClientDisconnected(QLocalSocket *socket) {
@@ -560,6 +694,15 @@ std::optional<ApprovalTicket> TelegramMcpServer::getApproval(const QString &appr
 }
 
 QJsonObject TelegramMcpServer::handleRpcObject(const QJsonObject &frame) {
+	return handleRpcObjectForScope(frame, QStringLiteral("local:inproc"));
+}
+
+QJsonObject TelegramMcpServer::handleRpcObjectForScope(
+		const QJsonObject &frame,
+		const QString &peerScopeKey) {
+	const auto scope = peerScopeKey.trimmed().isEmpty()
+		? QStringLiteral("local:inproc")
+		: peerScopeKey.trimmed();
 	QString parseError;
 	const auto reqOpt = ParseRpcRequest(frame, &parseError);
 	if (!reqOpt.has_value()) {
@@ -570,25 +713,25 @@ QJsonObject TelegramMcpServer::handleRpcObject(const QJsonObject &frame) {
 	}
 	const auto &req = *reqOpt;
 	if (req.method == QStringLiteral("server.info")) {
-		return handleServerInfo(req.id);
+		return handleServerInfo(req.id, scope);
 	}
 	if (req.method == QStringLiteral("policy.get")) {
-		return handlePolicyGet(req.id, req.params);
+		return handlePolicyGet(req.id, req.params, scope);
 	}
 	if (req.method == QStringLiteral("policy.evaluate")) {
-		return handlePolicyEvaluate(req.id, req.params);
+		return handlePolicyEvaluate(req.id, req.params, scope);
 	}
 	if (req.method == QStringLiteral("policy.set_rule")) {
-		return handlePolicySetRule(req.id, req.params);
+		return handlePolicySetRule(req.id, req.params, scope);
 	}
 	if (req.method == QStringLiteral("tools.list")) {
 		return handleToolsList(req.id);
 	}
 	if (req.method == QStringLiteral("tools.call")) {
-		return handleToolsCall(req.id, req.params);
+		return handleToolsCall(req.id, req.params, scope);
 	}
 	if (req.method == QStringLiteral("approvals.list")) {
-		return handleApprovalsList(req.id, req.params);
+		return handleApprovalsList(req.id, req.params, scope);
 	}
 	if (req.method == QStringLiteral("approvals.get")) {
 		return handleApprovalsGet(req.id, req.params);
@@ -602,45 +745,51 @@ QJsonObject TelegramMcpServer::handleRpcObject(const QJsonObject &frame) {
 		QStringLiteral("Unknown method: %1").arg(req.method));
 }
 
-QJsonObject TelegramMcpServer::handleServerInfo(const QJsonValue &id) {
+QJsonObject TelegramMcpServer::handleServerInfo(
+		const QJsonValue &id,
+		const QString &peerScope) {
 	const auto pending = listApprovals(/*pendingOnly=*/true);
 	return MakeRpcResult(id, {
 		{ QStringLiteral("name"), QStringLiteral("ayugram-mcp") },
-		{ QStringLiteral("version"), QStringLiteral("1.0.0") },
+		{ QStringLiteral("version"), QStringLiteral("1.1.0") },
 		{ QStringLiteral("schema"), QString::fromLatin1(kPolicySchemaVersion) },
 		{ QStringLiteral("socketPath"), _socketPath },
 		{ QStringLiteral("injectionGuardEnabled"), _policy.injectionGuardEnabled() },
-		{ QStringLiteral("sessionTainted"), _policy.isSessionTainted() },
+		{ QStringLiteral("sessionTainted"), _policy.isSessionTainted(peerScope) },
+		{ QStringLiteral("anyScopeTainted"), _policy.hasAnyTaintedScope() },
+		{ QStringLiteral("peerScope"), peerScope },
 		{ QStringLiteral("pendingApprovals"), static_cast<int>(pending.size()) },
 	});
 }
 
 QJsonObject TelegramMcpServer::handlePolicyGet(
 		const QJsonValue &id,
-		const QJsonObject &params) {
-	const auto sessionId = params.value(QStringLiteral("sessionId")).toString(QStringLiteral("default"));
-	return MakeRpcResult(id, _policy.toStatusJson(sessionId));
+		const QJsonObject &params,
+		const QString &peerScope) {
+	Q_UNUSED(params);
+	return MakeRpcResult(id, _policy.toStatusJson(peerScope));
 }
 
 QJsonObject TelegramMcpServer::handlePolicyEvaluate(
 		const QJsonValue &id,
-		const QJsonObject &params) {
+		const QJsonObject &params,
+		const QString &peerScope) {
 	const auto action = params.value(QStringLiteral("action")).toString().trimmed();
 	if (action.isEmpty()) {
 		return MakeRpcError(id, kRpcInvalidParams, QStringLiteral("action is required"));
 	}
-	const auto sessionId = params.value(QStringLiteral("sessionId")).toString(QStringLiteral("default"));
 	const auto target = ExtractTargetContext(
 		params.contains(QStringLiteral("target"))
 			? params.value(QStringLiteral("target")).toObject()
 			: params);
-	const auto eval = _policy.evaluate(action, target, sessionId);
+	const auto eval = _policy.evaluate(action, target, peerScope);
 	return MakeRpcResult(id, eval.toJson());
 }
 
 QJsonObject TelegramMcpServer::handlePolicySetRule(
 		const QJsonValue &id,
-		const QJsonObject &params) {
+		const QJsonObject &params,
+		const QString &peerScope) {
 	// MCP / socket callers may never loosen policy or override hardcoded NEVER rules.
 	if (params.contains(QStringLiteral("injectionGuardEnabled"))) {
 		const auto enabled = params.value(QStringLiteral("injectionGuardEnabled")).toBool(true);
@@ -648,7 +797,7 @@ QJsonObject TelegramMcpServer::handlePolicySetRule(
 		if (!res.ok) {
 			return MakeRpcError(id, kRpcPolicyLooseningForbidden, res.message);
 		}
-		return MakeRpcResult(id, _policy.toStatusJson());
+		return MakeRpcResult(id, _policy.toStatusJson(peerScope));
 	}
 	const auto action = params.value(QStringLiteral("action")).toString().trimmed();
 	const auto tierStr = params.value(QStringLiteral("tier")).toString();
@@ -668,7 +817,7 @@ QJsonObject TelegramMcpServer::handlePolicySetRule(
 	if (_onPolicyChanged) {
 		_onPolicyChanged();
 	}
-	return MakeRpcResult(id, _policy.toStatusJson());
+	return MakeRpcResult(id, _policy.toStatusJson(peerScope));
 }
 
 QJsonObject TelegramMcpServer::handleToolsList(const QJsonValue &id) {
@@ -679,13 +828,16 @@ QJsonObject TelegramMcpServer::handleToolsList(const QJsonValue &id) {
 
 QJsonObject TelegramMcpServer::handleToolsCall(
 		const QJsonValue &id,
-		const QJsonObject &params) {
+		const QJsonObject &params,
+		const QString &peerScope) {
 	const auto toolName = params.value(QStringLiteral("name")).toString().trimmed();
 	if (toolName.isEmpty()) {
 		return MakeRpcError(id, kRpcInvalidParams, QStringLiteral("tools.call requires non-empty name"));
 	}
 	const auto arguments = params.value(QStringLiteral("arguments")).toObject();
-	const auto sessionId = params.value(QStringLiteral("sessionId")).toString(QStringLiteral("default"));
+	// Strictly ignore untrusted LLM-supplied params["sessionId"] for taint scoping;
+	// use server-assigned SO_PEERCRED / connection scope instead.
+	const auto &sessionId = peerScope;
 
 	// Read-only introspection tools exposed to MCP clients.
 	if (toolName == QStringLiteral("get_policy")) {
@@ -792,7 +944,8 @@ QJsonObject TelegramMcpServer::handleToolsCall(
 
 QJsonObject TelegramMcpServer::handleApprovalsList(
 		const QJsonValue &id,
-		const QJsonObject &params) {
+		const QJsonObject &params,
+		const QString &peerScope) {
 	const auto statusFilter = params.value(QStringLiteral("status")).toString(QStringLiteral("pending")).trimmed().toLower();
 	const bool pendingOnly = (statusFilter != QStringLiteral("all"));
 	const auto tickets = listApprovals(pendingOnly);
@@ -803,7 +956,8 @@ QJsonObject TelegramMcpServer::handleApprovalsList(
 	return MakeRpcResult(id, {
 		{ QStringLiteral("approvals"), arr },
 		{ QStringLiteral("injectionGuardEnabled"), _policy.injectionGuardEnabled() },
-		{ QStringLiteral("sessionTainted"), _policy.isSessionTainted() },
+		{ QStringLiteral("sessionTainted"), _policy.isSessionTainted(peerScope) },
+		{ QStringLiteral("anyScopeTainted"), _policy.hasAnyTaintedScope() },
 	});
 }
 
@@ -997,6 +1151,19 @@ BackendCallResult TelegramMcpServer::executeAction(
 		}
 		return BackendCallResult::Ok(processReadMessagesPayload(chatId, sessionId, res.data));
 	}
+	if (action == QStringLiteral("get_selected_messages")) {
+		const auto res = _backend->getSelectedMessages();
+		if (!res.ok) {
+			return res;
+		}
+		QString neverReason;
+		if (IsHardcodedNeverTarget(ExtractTargetContext(res.data), &neverReason)) {
+			return BackendCallResult::DeniedNever(
+				QStringLiteral("Blocked by Telegram MCP NEVER policy (%1)").arg(neverReason));
+		}
+		const auto activeChatId = ExtractTargetContext(res.data).chatId;
+		return BackendCallResult::Ok(processReadMessagesPayload(activeChatId, sessionId, res.data));
+	}
 	if (action == QStringLiteral("get_chat_info")) {
 		const auto chatId = ExtractTargetContext(arguments).chatId;
 		if (chatId.isEmpty()) {
@@ -1038,6 +1205,23 @@ BackendCallResult TelegramMcpServer::executeAction(
 				QStringLiteral("Blocked by Telegram MCP NEVER policy (%1)").arg(neverReason));
 		}
 		return res;
+	}
+	if (action == QStringLiteral("stage_reply_draft")) {
+		const auto chatId = ExtractTargetContext(arguments).chatId;
+		if (chatId.isEmpty()) {
+			return BackendCallResult::Fail(QStringLiteral("chatId is required"));
+		}
+		auto safeArgs = arguments;
+		const auto rawAttachment = arguments.value(QStringLiteral("attachmentPath")).toString().trimmed();
+		if (!rawAttachment.isEmpty()) {
+			QString resolvedPath;
+			QString pathErr;
+			if (!ValidateSafeStagingAttachmentPath(rawAttachment, &resolvedPath, &pathErr)) {
+				return BackendCallResult::Fail(pathErr);
+			}
+			safeArgs.insert(QStringLiteral("attachmentPath"), resolvedPath);
+		}
+		return _backend->stageReplyDraft(safeArgs);
 	}
 	if (action == QStringLiteral("create_draft")) {
 		return _backend->createDraft(arguments);

@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "apiwrap.h"
 #include "ayu/features/omp_bridge.h"
+#include "ayu/features/telegram_mcp_runtime.h"
 
 #include "api/api_authorizations.h"
 #include "api/api_attached_stickers.h"
@@ -147,7 +148,10 @@ using UpdatedFileReferences = Data::UpdatedFileReferences;
 			history->peer->id,
 			topicRootId,
 			monoforumPeerId)
-		|| (cloudDraft && cloudDraft->hasRichMessage()));
+		|| (cloudDraft && cloudDraft->hasRichMessage())
+		|| Ayu::Mcp::Runtime::Instance().isLocalOnlyStagedDraft(
+			history->peer->id.value,
+			topicRootId.bare));
 }
 
 [[nodiscard]] std::shared_ptr<ChatHelpers::Show> ShowForPeer(
