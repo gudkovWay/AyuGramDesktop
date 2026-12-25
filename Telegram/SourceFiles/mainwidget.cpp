@@ -488,11 +488,15 @@ MainWidget::MainWidget(
 			targets.blocked |= chat->vimNavigationBlocked();
 			targets.moveHistory = [chat](int direction) { chat->vimScroll(direction); };
 			targets.jumpHistory = [chat](bool toEnd) { chat->vimJump(toEnd); };
+			targets.hasSelection = !chat->getSelectedIds().empty();
+			targets.yankSelection = [chat] { chat->sendToTernSelected(); };
 		} else if (!_mainSection && _history->isVisible() && _history->peer()) {
 			targets.history = _history->vimHistoryTarget();
 			targets.composer = _history->vimComposeTarget();
 			targets.blocked |= _history->vimNavigationBlocked();
 			targets.moveHistory = [this](int direction) { _history->vimScroll(direction); };
+			targets.hasSelection = !_history->getSelectedItems().empty();
+			targets.yankSelection = [this] { _history->sendToTernSelected(); };
 			targets.jumpHistory = [this](bool toEnd) {
 				const auto peerId = _history->peer()->id;
 				if (toEnd) {

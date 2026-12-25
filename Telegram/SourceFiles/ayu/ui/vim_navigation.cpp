@@ -126,9 +126,10 @@ void VimNavigation::resetRepeat() {
 int VimNavigation::navigationKey(const QKeyEvent &event) {
 #ifdef Q_OS_LINUX
 	// Qt X11/Wayland native scan codes use XKB evdev keycodes (evdev + 8).
-	// Match physical G/I/H/J/K/L, independently of the active keyboard layout.
+	// Match physical Y/I/G/H/J/K/L, independently of the active keyboard layout.
 	if (const auto scan = event.nativeScanCode()) {
 		switch (scan) {
+		case 29: return Qt::Key_Y;
 		case 31: return Qt::Key_I;
 		case 42: return Qt::Key_G;
 		case 43: return Qt::Key_H;
@@ -140,12 +141,14 @@ int VimNavigation::navigationKey(const QKeyEvent &event) {
 	}
 #endif
 	switch (event.key()) {
+	case Qt::Key_Y:
 	case Qt::Key_G:
 	case Qt::Key_I: case Qt::Key_H: case Qt::Key_J: case Qt::Key_K: case Qt::Key_L:
 		return event.key();
 	}
 	if (event.text().size() == 1) {
 		switch (event.text().front().toLower().unicode()) {
+		case 0x043d: return Qt::Key_Y;
 		case 0x043f: return Qt::Key_G;
 		case 0x0448: return Qt::Key_I;
 		case 0x0440: return Qt::Key_H;
@@ -189,7 +192,7 @@ bool VimNavigation::eventFilter(QObject *watched, QEvent *event) {
 		return false;
 	}
 	if (key->modifiers() != Qt::NoModifier
-		&& !(code == Qt::Key_G && key->modifiers() == Qt::ShiftModifier)) return false;
+		&& !((code == Qt::Key_G || code == Qt::Key_Y) && key->modifiers() == Qt::ShiftModifier)) return false;
 	if (within(owner, targets.composer)) {
 		if (key->key() != Qt::Key_Escape || key->isAutoRepeat()) return false;
 		setInsert(false);
@@ -200,6 +203,16 @@ bool VimNavigation::eventFilter(QObject *watched, QEvent *event) {
 	// Native navigation containers may enable IME solely to redirect typing to search.
 	// Their text-edit descendants still own input; the registered container is Normal.
 	if (_insert || (textInput(owner) && owner != targets.dialogs && owner != targets.history)) return false;
+	if (code == Qt::Key_Y) {
+		if (!targets.hasSelection || !targets.yankSelection) return false;
+		if (key->isAutoRepeat()) return true;
+		resetRepeat();
+		const auto guard = QPointer<VimNavigation>(this);
+		_forwarding = true;
+		targets.yankSelection();
+		if (guard) _forwarding = false;
+		return true;
+	}
 	const auto inDialogs = within(owner, targets.dialogs);
 	const auto inHistory = within(owner, targets.history);
 	if (!inDialogs && !inHistory) return false;

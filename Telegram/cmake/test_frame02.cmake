@@ -55,6 +55,19 @@ set_tests_properties(telegram_mcp PROPERTIES
     TIMEOUT 30
 )
 
+add_executable(test_tern_handoff
+    "${frame02_root}/SourceFiles/tests/test_tern_handoff.cpp"
+    "${frame02_root}/SourceFiles/ayu/features/tern_handoff_core.cpp"
+)
+target_compile_features(test_tern_handoff PRIVATE cxx_std_20)
+target_include_directories(test_tern_handoff PRIVATE "${frame02_root}/SourceFiles")
+target_link_libraries(test_tern_handoff PRIVATE Qt6::Core Qt6::Network)
+add_test(NAME tern_handoff COMMAND test_tern_handoff)
+set_tests_properties(tern_handoff PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    TIMEOUT 30
+)
+
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 add_test(NAME omp_bridge_runner
     COMMAND "${Python3_EXECUTABLE}" -m unittest discover

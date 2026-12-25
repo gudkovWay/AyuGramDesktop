@@ -177,6 +177,7 @@ TopBarWidget::TopBarWidget(
 , _sendNow(this, tr::lng_selected_send_now(), st::defaultActiveButton)
 , _delete(this, tr::lng_selected_delete(), st::defaultActiveButton)
 , _messageShot(this, tr::ayu_MessageShotTopBarText(), st::defaultActiveButton)
+, _sendToTern(this, rpl::single(QString::fromUtf8("\xE2\x86\x92 TERN")), st::defaultActiveButton)
 , _back(Ayu::Frame02::MakeKeyButton(this, st::historyTopBarBack, Ayu::Frame02::Glyph::Back))
 , _cancelChoose(Ayu::Frame02::MakeKeyButton(this, st::topBarCloseChoose, Ayu::Frame02::Glyph::Cancel))
 , _call(Ayu::Frame02::MakeKeyButton(this, st::topBarCall, Ayu::Frame02::Glyph::Call))
@@ -202,6 +203,8 @@ TopBarWidget::TopBarWidget(
 	_sendNow->setTextTransform(Ui::RoundButtonTextTransform::ToUpper);
 	_delete->setTextTransform(Ui::RoundButtonTextTransform::ToUpper);
 	_messageShot->setTextTransform(Ui::RoundButtonTextTransform::ToUpper);
+	_sendToTern->setTextTransform(Ui::RoundButtonTextTransform::ToUpper);
+	_sendToTern->setToolTip(QString::fromUtf8("Отправить выбранное в Tern [Y]"));
 
 	Lang::Updated(
 	) | rpl::on_next([=] {
@@ -216,6 +219,8 @@ TopBarWidget::TopBarWidget(
 	_delete->setWidthChangedCallback([=] { updateControlsGeometry(); });
 	_messageShot->setClickedCallback([=] { _messageShotSelection.fire({}); });
 	_messageShot->setWidthChangedCallback([=] { updateControlsGeometry(); });
+	_sendToTern->setClickedCallback([=] { _sendToTernSelection.fire({}); });
+	_sendToTern->setWidthChangedCallback([=] { updateControlsGeometry(); });
 	_clear->setClickedCallback([=] { _clearSelection.fire({}); });
 	_call->setClickedCallback([=] { call({}); });
 	_call->setAcceptBoth(true, true);
@@ -1262,8 +1267,14 @@ void TopBarWidget::updateControlsGeometry() {
 		+ (_sendNow->isHidden() ? 0 : _sendNow->contentWidth())
 		+ (_delete->isHidden() ? 0 : _delete->contentWidth())
 		+ (_messageShot->isHidden() ? 0 : _messageShot->contentWidth())
+		+ (_sendToTern->isHidden() ? 0 : _sendToTern->contentWidth())
 		+ _clear->width();
-	buttonsWidth += buttonsLeft + st::topBarActionSkip * 3;
+	const auto actionButtonCount = (!_forward->isHidden() ? 1 : 0)
+		+ (!_sendNow->isHidden() ? 1 : 0)
+		+ (!_delete->isHidden() ? 1 : 0)
+		+ (!_messageShot->isHidden() ? 1 : 0)
+		+ (!_sendToTern->isHidden() ? 1 : 0);
+	buttonsWidth += buttonsLeft + st::topBarActionSkip * std::max(3, actionButtonCount);
 
 	auto widthLeft = std::min(
 		width() - buttonsWidth,
@@ -1273,6 +1284,7 @@ void TopBarWidget::updateControlsGeometry() {
 	_sendNow->setFullWidth(buttonFullWidth);
 	_delete->setFullWidth(buttonFullWidth);
 	_messageShot->setFullWidth(buttonFullWidth);
+	_sendToTern->setFullWidth(buttonFullWidth);
 
 	selectedButtonsTop += (height() - _forward->height()) / 2;
 
@@ -1292,6 +1304,11 @@ void TopBarWidget::updateControlsGeometry() {
 	}
 
 	_messageShot->moveToLeft(buttonsLeft, selectedButtonsTop);
+	if (!_messageShot->isHidden()) {
+		buttonsLeft += _messageShot->width() + st::topBarActionSkip;
+	}
+
+	_sendToTern->moveToLeft(buttonsLeft, selectedButtonsTop);
 	{
 		const auto large = st::topBarActionButtonLargeRadius;
 		const auto &buttonSt = st::defaultActiveButton;
@@ -1303,6 +1320,7 @@ void TopBarWidget::updateControlsGeometry() {
 			_sendNow.data(),
 			_delete.data(),
 			_messageShot.data(),
+			_sendToTern.data(),
 		};
 		auto first = (Ui::RoundButton*)(nullptr);
 		auto last = (Ui::RoundButton*)(nullptr);
@@ -1449,9 +1467,15 @@ void TopBarWidget::updateControlsVisibility() {
 	const auto &settings = AyuSettings::getInstance();
 
 	const auto visible = showSelectedState() || _selectedShown.animating();
+	const auto peer = _activeChat.key.peer();
+	const auto canSendToTern = peer
+		&& !peer->isNotificationsUser()
+		&& peer->id != PeerData::kServiceNotificationsId
+		&& !(peer->isUser() && peerToUser(peer->id) == UserId(777000));
 	_clear->setVisible(visible);
 	_delete->setVisible(_canDelete && visible);
 	_messageShot->setVisible(settings.showMessageShot() && visible);
+	_sendToTern->setVisible(canSendToTern && visible);
 	_forward->setVisible(_canForward && visible);
 	_sendNow->setVisible(_canSendNow && visible);
 
@@ -1645,7 +1669,7 @@ bool TopBarWidget::showSelectedState() const {
 	const auto &settings = AyuSettings::getInstance();
 
 	return (_selectedCount > 0)
-		&& (_canDelete || _canForward || _canSendNow || settings.showMessageShot());
+		&& (_canDelete || _canForward || _canSendNow || settings.showMessageShot() || true);
 }
 
 void TopBarWidget::showSelected(SelectedState state) {
@@ -1654,7 +1678,8 @@ void TopBarWidget::showSelected(SelectedState state) {
 	auto canDelete = (state.count > 0 && state.count == state.canDeleteCount);
 	auto canForward = (state.count > 0 && state.count == state.canForwardCount);
 	auto canSendNow = (state.count > 0 && state.count == state.canSendNowCount);
-	auto count = (!canDelete && !canForward && !canSendNow && !settings.showMessageShot()) ? 0 : state.count;
+	auto count = state.count;
+	Q_UNUSED(settings);
 	if (_selectedCount == count
 		&& _canDelete == canDelete
 		&& _canForward == canForward
@@ -1682,11 +1707,13 @@ void TopBarWidget::showSelected(SelectedState state) {
 		_sendNow->setNumbersText(_selectedCount);
 		_delete->setNumbersText(_selectedCount);
 		_messageShot->setNumbersText(_selectedCount);
+		_sendToTern->setNumbersText(_selectedCount);
 		if (!wasSelectedState) {
 			_forward->finishNumbersAnimation();
 			_sendNow->finishNumbersAnimation();
 			_delete->finishNumbersAnimation();
 			_messageShot->finishNumbersAnimation();
+			_sendToTern->finishNumbersAnimation();
 		}
 	}
 	if (visibilityChanged

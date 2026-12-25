@@ -32,6 +32,8 @@ public:
 		std::function<void()> back;
 		std::function<void(bool)> jumpHistory;
 		std::function<void()> nextDialogs;
+		std::function<void()> yankSelection;
+		bool hasSelection = false;
 		bool preferDialogs = false;
 		bool blocked = false;
 	};

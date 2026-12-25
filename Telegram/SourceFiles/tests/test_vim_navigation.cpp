@@ -78,6 +78,8 @@ bool CheckVimNavigation() {
 	auto search = QLineEdit(&root);
 	search.setGeometry(0, 355, 180, 35);
 	auto blocked = false;
+	auto hasSelection = false;
+	auto yankCount = 0;
 	QWidget *composeTarget = &composer;
 	auto folders = QTabBar(&root);
 	folders.setGeometry(0, 395, 630, 25);
@@ -116,6 +118,8 @@ bool CheckVimNavigation() {
 					folders.currentIndex(), folders.count()));
 				currentDialogs->setFocus();
 			},
+			.yankSelection = [&] { ++yankCount; },
+			.hasSelection = hasSelection,
 			.preferDialogs = topics.isVisible() && !history.isVisible(),
 			.blocked = blocked,
 		};
@@ -358,6 +362,29 @@ bool CheckVimNavigation() {
 	const auto row = dialogs.currentRow();
 	Key(&dialogs, Qt::Key_J, 99, {});
 	Check(dialogs.currentRow() == row, "unrelated physical scan code cannot become a Vim movement");
+	// Vim Y binding for selection -> Tern handoff
+	Key(&dialogs, Qt::Key_L, 46, QStringLiteral("l"));
+	hasSelection = false;
+	Key(&history, Qt::Key_Y, 29, QStringLiteral("Y"), Qt::ShiftModifier);
+	Check(yankCount == 0, "Y does not trigger Tern handoff when no messages are selected");
+	hasSelection = true;
+	Key(&history, Qt::Key_Y, 29, QStringLiteral("Y"), Qt::ShiftModifier);
+	Check(yankCount == 1, "Normal Shift+Y triggers Tern handoff when messages are selected");
+	Key(&history, Qt::Key_Y, 29, QStringLiteral("y"));
+	Check(yankCount == 2, "Normal bare y also triggers Tern handoff when messages are selected");
+	Key(&history, 0x041d, 29, QString::fromUtf8("Н"), Qt::ShiftModifier);
+	Check(yankCount == 3, "Russian physical Y (Н) triggers Tern handoff when messages are selected");
+	Key(&history, Qt::Key_Y, 29, QStringLiteral("Y"), Qt::ShiftModifier, true);
+	Check(yankCount == 3, "auto-repeat Y does not duplicate Tern handoffs");
+	Key(&history, Qt::Key_Y, 29, {}, Qt::ControlModifier);
+	Check(yankCount == 3, "Ctrl+Y does not trigger Vim selection handoff");
+	Key(&history, Qt::Key_I, 31, QStringLiteral("i"));
+	composer.setText(QStringLiteral("draft"));
+	Key(&composer, Qt::Key_Y, 29, QStringLiteral("Y"), Qt::ShiftModifier);
+	Check(yankCount == 3 && composer.text() == QStringLiteral("draftY"),
+		"Insert mode Y types into composer even when messages are selected");
+	Key(&composer, Qt::Key_Escape, 9);
+	hasSelection = false;
 	Check(Ayu::VimIndicatorPlacement() == QStringLiteral("rail-bottom"),
 		"Vim indicator placement is strictly canonical rail-bottom");
 	Check(Ayu::VimModeLabel(0).isEmpty()

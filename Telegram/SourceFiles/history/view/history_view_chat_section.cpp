@@ -139,6 +139,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 // AyuGram includes
 #include "ayu/ayu_settings.h"
 #include "ayu/features/message_shot/message_shot.h"
+#include "ayu/features/tern_handoff.h"
 #include "base/unixtime.h"
 
 
@@ -546,6 +547,10 @@ ChatWidget::ChatWidget(
 	_topBar->messageShotSelectionRequest(
 	) | rpl::on_next([=] {
 		AyuFeatures::MessageShot::Wrapper(_inner, [=] { clearSelected(); });
+	}, _topBar->lifetime());
+	_topBar->sendToTernSelectionRequest(
+	) | rpl::on_next([=] {
+		sendToTernSelected();
 	}, _topBar->lifetime());
 	_topBar->forwardSelectionRequest(
 	) | rpl::on_next([=] {
@@ -3918,6 +3923,17 @@ void ChatWidget::vimJump(bool toEnd) {
 	} else {
 		showAtStart();
 	}
+}
+
+MessageIdsList ChatWidget::getSelectedIds() const {
+	return _inner ? _inner->getSelectedIds() : MessageIdsList();
+}
+
+void ChatWidget::sendToTernSelected() {
+	if (!_inner) {
+		return;
+	}
+	Ayu::TernHandoff::SendSelectedToTern(_inner, [=] { clearSelected(); });
 }
 
 bool ChatWidget::showInternal(

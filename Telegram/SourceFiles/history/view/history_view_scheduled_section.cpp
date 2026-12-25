@@ -69,6 +69,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 // AyuGram includes
 #include "ayu/features/message_shot/message_shot.h"
+#include "ayu/features/tern_handoff.h"
 
 
 namespace HistoryView {
@@ -220,6 +221,10 @@ ScheduledWidget::ScheduledWidget(
 	_topBar->messageShotSelectionRequest(
 	) | rpl::on_next([=] {
 		AyuFeatures::MessageShot::Wrapper(_inner, [=] { clearSelected(); });
+	}, _topBar->lifetime());
+	_topBar->sendToTernSelectionRequest(
+	) | rpl::on_next([=] {
+		Ayu::TernHandoff::SendSelectedToTern(_inner, [=] { clearSelected(); });
 	}, _topBar->lifetime());
 	_topBar->clearSelectionRequest(
 	) | rpl::on_next([=] {

@@ -225,6 +225,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ayu/features/filters/filters_cache_controller.h"
 #include "ayu/utils/telegram_helpers.h"
 #include "ayu/features/message_shot/message_shot.h"
+#include "ayu/features/tern_handoff.h"
 #include "ayu/features/forward/ayu_forward.h"
 #include "boxes/abstract_box.h"
 
@@ -1235,6 +1236,10 @@ HistoryWidget::HistoryWidget(
 	_topBar->messageShotSelectionRequest(
 	) | rpl::on_next([=] {
 		messageShotSelected();
+	}, _topBar->lifetime());
+	_topBar->sendToTernSelectionRequest(
+	) | rpl::on_next([=] {
+		sendToTernSelected();
 	}, _topBar->lifetime());
 	_topBar->clearSelectionRequest(
 	) | rpl::on_next([=] {
@@ -11135,6 +11140,16 @@ void HistoryWidget::messageShotSelected() {
 	}
 
 	AyuFeatures::MessageShot::Wrapper(
+		_list.data(),
+		[=] { clearSelected(); });
+}
+
+void HistoryWidget::sendToTernSelected() {
+	if (!_list) {
+		return;
+	}
+
+	Ayu::TernHandoff::SendSelectedToTern(
 		_list.data(),
 		[=] { clearSelected(); });
 }

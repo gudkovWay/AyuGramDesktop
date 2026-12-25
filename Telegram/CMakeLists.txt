@@ -274,6 +274,10 @@ set(ayugram_files
         ayu/features/telegram_mcp_runtime.h
         ayu/features/telegram_mcp_server.cpp
         ayu/features/telegram_mcp_server.h
+        ayu/features/tern_handoff.cpp
+        ayu/features/tern_handoff.h
+        ayu/features/tern_handoff_core.cpp
+        ayu/features/tern_handoff_core.h
         ayu/data/messages_storage.cpp
         ayu/data/messages_storage.h
         ayu/data/entities.h

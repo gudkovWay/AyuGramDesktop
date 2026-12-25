@@ -132,6 +132,8 @@ public:
 	[[nodiscard]] QWidget *vimComposeTarget() const;
 	void vimScroll(int direction);
 	void vimJump(bool toEnd);
+	[[nodiscard]] MessageIdsList getSelectedIds() const;
+	void sendToTernSelected();
 
 	bool hasTopBarShadow() const override {
 		return true;
