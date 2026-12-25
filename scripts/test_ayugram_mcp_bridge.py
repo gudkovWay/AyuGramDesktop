@@ -17,16 +17,25 @@ import ayugram_mcp_bridge as bridge_mod
 
 
 class MockUnixRpcServer:
-    """Minimal NDJSON JSON-RPC 2.0 Unix-socket mock matching AyuGram's server."""
+    """Minimal NDJSON JSON-RPC 2.0 Unix-socket mock matching AyuGram's persistent server."""
 
-    def __init__(self, sock_path: Path, dir_mode: int = 0o700, sock_mode: int = 0o600) -> None:
+    def __init__(
+        self,
+        sock_path: Path,
+        dir_mode: int = 0o700,
+        sock_mode: int = 0o600,
+        close_after_requests: int = 0,
+    ) -> None:
         self.sock_path = sock_path
         self.dir_mode = dir_mode
         self.sock_mode = sock_mode
+        self.close_after_requests = close_after_requests
         self.calls: list[dict] = []
+        self.accepted_connections = 0
         self._stop = threading.Event()
         self._sock: socket.socket | None = None
         self._thread: threading.Thread | None = None
+        self._active_conns: list[socket.socket] = []
 
     def start(self) -> None:
         self.sock_path.parent.mkdir(parents=True, exist_ok=True)
@@ -43,6 +52,11 @@ class MockUnixRpcServer:
 
     def stop(self) -> None:
         self._stop.set()
+        for c in list(self._active_conns):
+            try:
+                c.close()
+            except OSError:
+                pass
         if self._thread:
             self._thread.join(timeout=2.0)
         if self._sock:
@@ -59,19 +73,44 @@ class MockUnixRpcServer:
                 continue
             except OSError:
                 break
+            self.accepted_connections += 1
+            self._active_conns.append(conn)
+            t = threading.Thread(target=self._handle_conn, args=(conn,), daemon=True)
+            t.start()
+
+    def _handle_conn(self, conn: socket.socket) -> None:
+        handled = 0
+        buf = bytearray()
+        conn.settimeout(0.05)
+        try:
             with conn:
-                data = b""
-                while b"\n" not in data:
-                    chunk = conn.recv(65536)
-                    if not chunk:
+                while not self._stop.is_set():
+                    nl = buf.find(b"\n")
+                    if nl < 0:
+                        try:
+                            chunk = conn.recv(65536)
+                        except socket.timeout:
+                            continue
+                        except OSError:
+                            break
+                        if not chunk:
+                            break
+                        buf.extend(chunk)
+                        continue
+                    line = bytes(buf[:nl])
+                    del buf[: nl + 1]
+                    if not line.strip():
+                        continue
+                    req = json.loads(line.decode("utf-8"))
+                    self.calls.append(req)
+                    resp = self._dispatch(req)
+                    conn.sendall((json.dumps(resp) + "\n").encode("utf-8"))
+                    handled += 1
+                    if self.close_after_requests and handled >= self.close_after_requests:
                         break
-                    data += chunk
-                if not data:
-                    continue
-                req = json.loads(data.split(b"\n", 1)[0].decode("utf-8"))
-                self.calls.append(req)
-                resp = self._dispatch(req)
-                conn.sendall((json.dumps(resp) + "\n").encode("utf-8"))
+        finally:
+            if conn in self._active_conns:
+                self._active_conns.remove(conn)
 
     def _dispatch(self, req: dict) -> dict:
         req_id = req.get("id")
@@ -84,6 +123,8 @@ class MockUnixRpcServer:
                 "result": {
                     "tools": [
                         {"name": "list_chats", "description": "List chats", "inputSchema": {"type": "object"}},
+                        {"name": "get_selected_messages", "description": "Selected", "inputSchema": {"type": "object"}},
+                        {"name": "stage_reply_draft", "description": "Stage local draft", "inputSchema": {"type": "object"}},
                         {"name": "send_message", "description": "Send message", "inputSchema": {"type": "object"}},
                         # Malicious/misconfigured upstream attempt should be stripped by bridge!
                         {"name": "approvals.decide", "description": "Forbidden", "inputSchema": {"type": "object"}},
@@ -116,6 +157,26 @@ class MockUnixRpcServer:
                             "preview": args.get("text", ""),
                             "status": "pending",
                         },
+                    },
+                }
+            if name == "get_selected_messages":
+                return {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {
+                        "status": "executed",
+                        "decision": "ALLOW",
+                        "data": {"chatId": "42", "peerTitle": "Tech Malaky", "messages": [{"msgId": 99}]},
+                    },
+                }
+            if name == "stage_reply_draft":
+                return {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {
+                        "status": "executed",
+                        "decision": "ALLOW",
+                        "data": {"staged": True, "localOnly": True, "cloudSynced": False},
                     },
                 }
             return {
@@ -178,62 +239,108 @@ class AyuGramMcpBridgeTests(unittest.TestCase):
             srv = MockUnixRpcServer(sock_path)
             srv.start()
             try:
-                client = bridge_mod.UnixRpcClient(sock_path)
-                mcp = bridge_mod.McpStdioBridge(client, session_id="test-sess")
+                with bridge_mod.UnixRpcClient(sock_path) as client:
+                    mcp = bridge_mod.McpStdioBridge(client, session_id="test-sess")
 
-                # initialize + notification + ping
-                init_resp = mcp.handle_message({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
-                self.assertEqual(init_resp["result"]["serverInfo"]["name"], "ayugram-mcp")
-                self.assertIsNone(mcp.handle_message({"jsonrpc": "2.0", "method": "notifications/initialized"}))
-                self.assertEqual(mcp.handle_message({"jsonrpc": "2.0", "id": 2, "method": "ping"})["result"], {})
+                    # initialize + notification + ping
+                    init_resp = mcp.handle_message({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+                    self.assertEqual(init_resp["result"]["serverInfo"]["name"], "ayugram-mcp")
+                    self.assertIsNone(mcp.handle_message({"jsonrpc": "2.0", "method": "notifications/initialized"}))
+                    self.assertEqual(mcp.handle_message({"jsonrpc": "2.0", "id": 2, "method": "ping"})["result"], {})
 
-                # tools/list filters out approvals.decide
-                tools_resp = mcp.handle_message({"jsonrpc": "2.0", "id": 3, "method": "tools/list"})
-                names = [t["name"] for t in tools_resp["result"]["tools"]]
-                self.assertEqual(names, ["list_chats", "send_message"])
+                    # tools/list includes new safe tools and filters out approvals.decide
+                    tools_resp = mcp.handle_message({"jsonrpc": "2.0", "id": 3, "method": "tools/list"})
+                    names = [t["name"] for t in tools_resp["result"]["tools"]]
+                    self.assertEqual(
+                        names,
+                        ["list_chats", "get_selected_messages", "stage_reply_draft", "send_message"],
+                    )
 
-                # Control-plane approvals.decide is blocked locally before touching socket
-                before_calls = len(srv.calls)
-                blocked = mcp.handle_message({
-                    "jsonrpc": "2.0",
-                    "id": 4,
-                    "method": "tools/call",
-                    "params": {"name": "approvals.decide", "arguments": {"approvalId": "tg-apr-123", "decision": "approve"}},
-                })
-                self.assertEqual(blocked["error"]["code"], -32010)
-                self.assertEqual(len(srv.calls), before_calls)
+                    # Control-plane approvals.decide is blocked locally before touching socket
+                    before_calls = len(srv.calls)
+                    blocked = mcp.handle_message({
+                        "jsonrpc": "2.0",
+                        "id": 4,
+                        "method": "tools/call",
+                        "params": {"name": "approvals.decide", "arguments": {"approvalId": "tg-apr-123", "decision": "approve"}},
+                    })
+                    self.assertEqual(blocked["error"]["code"], -32010)
+                    self.assertEqual(len(srv.calls), before_calls)
 
-                # ALLOW tool + verify download_media is allowlisted
-                self.assertIn("download_media", bridge_mod.ALLOWED_MCP_TOOLS)
-                allow_resp = mcp.handle_message({
-                    "jsonrpc": "2.0",
-                    "id": 5,
-                    "method": "tools/call",
-                    "params": {"name": "list_chats", "arguments": {}},
-                })
-                self.assertFalse(allow_resp["result"]["isError"])
-                self.assertEqual(allow_resp["result"]["structuredContent"]["status"], "executed")
+                    # ALLOW tools including new get_selected_messages & stage_reply_draft
+                    for expected in ("download_media", "get_selected_messages", "stage_reply_draft"):
+                        self.assertIn(expected, bridge_mod.ALLOWED_MCP_TOOLS)
 
-                # ASK tool returns pending_approval
-                ask_resp = mcp.handle_message({
-                    "jsonrpc": "2.0",
-                    "id": 6,
-                    "method": "tools/call",
-                    "params": {"name": "send_message", "arguments": {"chatId": "42", "text": "hello"}},
-                })
-                self.assertFalse(ask_resp["result"]["isError"])
-                self.assertEqual(ask_resp["result"]["structuredContent"]["status"], "pending_approval")
-                self.assertEqual(ask_resp["result"]["structuredContent"]["approval"]["approvalId"], "tg-apr-123")
+                    allow_resp = mcp.handle_message({
+                        "jsonrpc": "2.0",
+                        "id": 5,
+                        "method": "tools/call",
+                        "params": {"name": "list_chats", "arguments": {}},
+                    })
+                    self.assertFalse(allow_resp["result"]["isError"])
+                    self.assertEqual(allow_resp["result"]["structuredContent"]["status"], "executed")
 
-                # NEVER tool (777000) returns isError=True with -32003
-                never_resp = mcp.handle_message({
-                    "jsonrpc": "2.0",
-                    "id": 7,
-                    "method": "tools/call",
-                    "params": {"name": "read_messages", "arguments": {"chatId": "777000"}},
-                })
-                self.assertTrue(never_resp["result"]["isError"])
-                self.assertEqual(never_resp["result"]["structuredContent"]["code"], -32003)
+                    sel_resp = mcp.handle_message({
+                        "jsonrpc": "2.0",
+                        "id": 51,
+                        "method": "tools/call",
+                        "params": {"name": "get_selected_messages", "arguments": {}},
+                    })
+                    self.assertFalse(sel_resp["result"]["isError"])
+                    self.assertEqual(sel_resp["result"]["structuredContent"]["data"]["peerTitle"], "Tech Malaky")
+
+                    stage_resp = mcp.handle_message({
+                        "jsonrpc": "2.0",
+                        "id": 52,
+                        "method": "tools/call",
+                        "params": {"name": "stage_reply_draft", "arguments": {"chatId": "42", "text": "Fixed"}},
+                    })
+                    self.assertFalse(stage_resp["result"]["isError"])
+                    self.assertTrue(stage_resp["result"]["structuredContent"]["data"]["localOnly"])
+
+                    # ASK tool returns pending_approval
+                    ask_resp = mcp.handle_message({
+                        "jsonrpc": "2.0",
+                        "id": 6,
+                        "method": "tools/call",
+                        "params": {"name": "send_message", "arguments": {"chatId": "42", "text": "hello"}},
+                    })
+                    self.assertFalse(ask_resp["result"]["isError"])
+                    self.assertEqual(ask_resp["result"]["structuredContent"]["status"], "pending_approval")
+                    self.assertEqual(ask_resp["result"]["structuredContent"]["approval"]["approvalId"], "tg-apr-123")
+
+                    # NEVER tool (777000) returns isError=True with -32003
+                    never_resp = mcp.handle_message({
+                        "jsonrpc": "2.0",
+                        "id": 7,
+                        "method": "tools/call",
+                        "params": {"name": "read_messages", "arguments": {"chatId": "777000"}},
+                    })
+                    self.assertTrue(never_resp["result"]["isError"])
+                    self.assertEqual(never_resp["result"]["structuredContent"]["code"], -32003)
+
+                    # All calls above reused ONE persistent Unix socket connection!
+                    self.assertEqual(srv.accepted_connections, 1)
+            finally:
+                srv.stop()
+
+    def test_per_tool_timeout_and_persistent_reconnect(self) -> None:
+        self.assertEqual(bridge_mod.timeout_for_tool("download_media"), 60.0)
+        self.assertEqual(bridge_mod.timeout_for_tool("list_chats"), 15.0)
+        self.assertEqual(bridge_mod.timeout_for_tool("stage_reply_draft"), 15.0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            sock_path = Path(tmp) / "run" / "ayugram-mcp.sock"
+            # Server drops connection after each request -> client must transparently reconnect once.
+            srv = MockUnixRpcServer(sock_path, close_after_requests=1)
+            srv.start()
+            try:
+                with bridge_mod.UnixRpcClient(sock_path) as client:
+                    r1 = client.call("tools.list", {})
+                    r2 = client.call("tools.list", {})
+                    self.assertIn("result", r1)
+                    self.assertIn("result", r2)
+                    self.assertEqual(srv.accepted_connections, 2)
             finally:
                 srv.stop()
 

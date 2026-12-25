@@ -6,6 +6,8 @@ Connects to the owner-only Unix domain socket ($XDG_RUNTIME_DIR/ayugram-mcp.sock
 
 Security boundary:
 - Verifies socket & parent directory ownership and 0700/0600 permissions before connecting.
+- Keeps a persistent Unix socket connection per bridge process so server-side
+  SO_PEERCRED / connection taint scoping works reliably.
 - Only forwards allowlisted MCP tools via `tools.call` (NEVER exposes `approvals.decide`
   or `policy.set_rule` to LLM callers).
 - Bounded frame reads (8 MiB max) and fail-closed error reporting.
@@ -19,13 +21,17 @@ from pathlib import Path
 import socket
 import stat
 import sys
+import threading
 from typing import Any, BinaryIO, Optional
 
 MCP_PROTOCOL_VERSION = "2024-11-05"
 SERVER_NAME = "ayugram-mcp"
-SERVER_VERSION = "1.0.0"
+SERVER_VERSION = "1.1.0"
 MAX_FRAME_BYTES = 8 * 1024 * 1024
 DEFAULT_TIMEOUT_SECS = 15.0
+TOOL_TIMEOUT_SECS: dict[str, float] = {
+    "download_media": 60.0,
+}
 
 # Strictly allowlisted MCP tools exposed to LLM clients.
 # Control-plane actions (approvals.decide, policy.set_rule) are NEVER permitted here.
@@ -34,8 +40,10 @@ ALLOWED_MCP_TOOLS: frozenset[str] = frozenset({
     "list_unread",
     "search_chats",
     "read_messages",
+    "get_selected_messages",
     "get_chat_info",
     "download_media",
+    "stage_reply_draft",
     "create_draft",
     "send_message",
     "edit_message",
@@ -65,6 +73,10 @@ def default_socket_path() -> Path:
     if runtime_dir:
         return Path(runtime_dir) / "ayugram-mcp.sock"
     return Path(f"/tmp/ayugram-mcp-{os.geteuid()}") / "ayugram-mcp.sock"
+
+
+def timeout_for_tool(tool_name: str, default_timeout: float = DEFAULT_TIMEOUT_SECS) -> float:
+    return TOOL_TIMEOUT_SECS.get(tool_name, default_timeout)
 
 
 def verify_socket_security(sock_path: Path) -> None:
@@ -105,63 +117,120 @@ def verify_socket_security(sock_path: Path) -> None:
 
 
 class UnixRpcClient:
-    """Short-lived NDJSON JSON-RPC 2.0 client over the local AyuGram Unix socket."""
+    """Persistent NDJSON JSON-RPC 2.0 client over the local AyuGram Unix socket."""
 
     def __init__(self, sock_path: Path, timeout: float = DEFAULT_TIMEOUT_SECS) -> None:
         self.sock_path = sock_path
         self.timeout = timeout
         self._next_id = 1
+        self._sock: Optional[socket.socket] = None
+        self._read_buf = bytearray()
+        self._lock = threading.Lock()
 
-    def call(self, method: str, params: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+    def close(self) -> None:
+        if self._sock is not None:
+            try:
+                self._sock.close()
+            except OSError:
+                pass
+            self._sock = None
+        self._read_buf.clear()
+
+    def __enter__(self) -> "UnixRpcClient":
+        return self
+
+    def __exit__(self, *_: Any) -> None:
+        self.close()
+
+    def _connect(self, effective_timeout: float) -> socket.socket:
         verify_socket_security(self.sock_path)
-        req_id = self._next_id
-        self._next_id += 1
-        frame = {
-            "jsonrpc": "2.0",
-            "id": req_id,
-            "method": method,
-            "params": params or {},
-        }
-        payload = (json.dumps(frame, separators=(",", ":"), ensure_ascii=False) + "\n").encode("utf-8")
-        if len(payload) > MAX_FRAME_BYTES:
-            raise SocketTransportError("Outgoing JSON-RPC frame exceeds 8 MiB limit")
-
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
-            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-                sock.settimeout(self.timeout)
-                sock.connect(str(self.sock_path))
-                sock.sendall(payload)
-                response_bytes = self._read_line(sock)
+            sock.settimeout(effective_timeout)
+            sock.connect(str(self.sock_path))
         except OSError as exc:
+            sock.close()
             raise SocketTransportError(
                 f"Failed to communicate with AyuGram MCP socket {self.sock_path}: {exc}"
             ) from exc
+        self._sock = sock
+        self._read_buf.clear()
+        return sock
 
-        try:
-            response = json.loads(response_bytes.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise SocketTransportError(f"Invalid JSON-RPC response from AyuGram: {exc}") from exc
+    def call(
+        self,
+        method: str,
+        params: Optional[dict[str, Any]] = None,
+        timeout: Optional[float] = None,
+    ) -> dict[str, Any]:
+        effective_timeout = self.timeout if timeout is None else float(timeout)
+        with self._lock:
+            req_id = self._next_id
+            self._next_id += 1
+            frame = {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "method": method,
+                "params": params or {},
+            }
+            payload = (json.dumps(frame, separators=(",", ":"), ensure_ascii=False) + "\n").encode("utf-8")
+            if len(payload) > MAX_FRAME_BYTES:
+                raise SocketTransportError("Outgoing JSON-RPC frame exceeds 8 MiB limit")
 
-        if not isinstance(response, dict):
-            raise SocketTransportError("JSON-RPC response must be an object")
-        return response
+            reused = self._sock is not None
+            response_bytes: Optional[bytes] = None
+            for attempt in range(2):
+                sock = self._sock if self._sock is not None else self._connect(effective_timeout)
+                try:
+                    sock.settimeout(effective_timeout)
+                    sock.sendall(payload)
+                    response_bytes = self._read_line(sock)
+                    break
+                except (BrokenPipeError, ConnectionResetError, EOFError) as exc:
+                    self.close()
+                    if reused and attempt == 0:
+                        # Persistent socket was closed while idle; reconnect once cleanly.
+                        reused = False
+                        continue
+                    raise SocketTransportError(
+                        f"Failed to communicate with AyuGram MCP socket {self.sock_path}: {exc}"
+                    ) from exc
+                except OSError as exc:
+                    self.close()
+                    raise SocketTransportError(
+                        f"Failed to communicate with AyuGram MCP socket {self.sock_path}: {exc}"
+                    ) from exc
 
-    @staticmethod
-    def _read_line(sock: socket.socket) -> bytes:
-        buf = bytearray()
+            assert response_bytes is not None
+            try:
+                response = json.loads(response_bytes.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                self.close()
+                raise SocketTransportError(f"Invalid JSON-RPC response from AyuGram: {exc}") from exc
+
+            if not isinstance(response, dict):
+                self.close()
+                raise SocketTransportError("JSON-RPC response must be an object")
+            return response
+
+    def _read_line(self, sock: socket.socket) -> bytes:
         while True:
+            nl = self._read_buf.find(b"\n")
+            if nl >= 0:
+                line = bytes(self._read_buf[:nl])
+                del self._read_buf[: nl + 1]
+                return line
             chunk = sock.recv(65536)
             if not chunk:
-                break
-            buf.extend(chunk)
-            nl = buf.find(b"\n")
-            if nl >= 0:
-                return bytes(buf[:nl])
-            if len(buf) > MAX_FRAME_BYTES:
+                if not self._read_buf:
+                    raise EOFError("AyuGram MCP socket closed without response")
+                line = bytes(self._read_buf)
+                self._read_buf.clear()
+                return line
+            self._read_buf.extend(chunk)
+            if len(self._read_buf) > MAX_FRAME_BYTES:
+                self._read_buf.clear()
                 raise SocketTransportError("Incoming JSON-RPC frame exceeds 8 MiB limit")
-        if not buf:
-            raise SocketTransportError("AyuGram MCP socket closed without response")
-        return bytes(buf)
 
 
 def _rpc_result(req_id: Any, result: dict[str, Any]) -> dict[str, Any]:
@@ -253,6 +322,7 @@ class McpStdioBridge:
         if not isinstance(arguments, dict):
             return _rpc_error(req_id, -32602, "tools/call arguments must be an object")
 
+        call_timeout = timeout_for_tool(tool_name, self.client.timeout)
         try:
             resp = self.client.call(
                 "tools.call",
@@ -261,6 +331,7 @@ class McpStdioBridge:
                     "arguments": arguments,
                     "sessionId": self.session_id,
                 },
+                timeout=call_timeout,
             )
         except (SocketSecurityError, SocketTransportError) as exc:
             payload = {"status": "error", "error": str(exc)}
@@ -336,17 +407,20 @@ def write_mcp_frame(stream: BinaryIO, payload: dict[str, Any], framing: str) -> 
 
 
 def serve_stdio(bridge: McpStdioBridge, inp: BinaryIO, out: BinaryIO) -> int:
-    while True:
-        try:
-            msg, framing = read_mcp_frame(inp)
-        except Exception as exc:  # noqa: BLE001
-            write_mcp_frame(out, _rpc_error(None, -32700, f"Parse error: {exc}"), "ndjson")
-            return 1
-        if msg is None:
-            return 0
-        response = bridge.handle_message(msg)
-        if response is not None:
-            write_mcp_frame(out, response, framing)
+    try:
+        while True:
+            try:
+                msg, framing = read_mcp_frame(inp)
+            except Exception as exc:  # noqa: BLE001
+                write_mcp_frame(out, _rpc_error(None, -32700, f"Parse error: {exc}"), "ndjson")
+                return 1
+            if msg is None:
+                return 0
+            response = bridge.handle_message(msg)
+            if response is not None:
+                write_mcp_frame(out, response, framing)
+    finally:
+        bridge.client.close()
 
 
 def main(argv: Optional[list[str]] = None) -> int:
@@ -360,26 +434,26 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument(
         "--session-id",
         default=os.environ.get("AYUGRAM_MCP_SESSION_ID", "default"),
-        help="Session identifier for Injection Guard tracking",
+        help="Informational session identifier (server scopes taint via SO_PEERCRED)",
     )
     parser.add_argument("--health", action="store_true", help="Query server.info and exit")
     parser.add_argument("--policy", action="store_true", help="Query policy.get and exit")
     parser.add_argument("--approvals", action="store_true", help="Query pending approvals.list and exit")
     args = parser.parse_args(argv)
 
-    client = UnixRpcClient(args.socket)
-    if args.health:
-        print(json.dumps(client.call("server.info"), indent=2, ensure_ascii=False))
-        return 0
-    if args.policy:
-        print(json.dumps(client.call("policy.get"), indent=2, ensure_ascii=False))
-        return 0
-    if args.approvals:
-        print(json.dumps(client.call("approvals.list", {"status": "pending"}), indent=2, ensure_ascii=False))
-        return 0
+    with UnixRpcClient(args.socket) as client:
+        if args.health:
+            print(json.dumps(client.call("server.info"), indent=2, ensure_ascii=False))
+            return 0
+        if args.policy:
+            print(json.dumps(client.call("policy.get"), indent=2, ensure_ascii=False))
+            return 0
+        if args.approvals:
+            print(json.dumps(client.call("approvals.list", {"status": "pending"}), indent=2, ensure_ascii=False))
+            return 0
 
-    bridge = McpStdioBridge(client, session_id=args.session_id)
-    return serve_stdio(bridge, sys.stdin.buffer, sys.stdout.buffer)
+        bridge = McpStdioBridge(client, session_id=args.session_id)
+        return serve_stdio(bridge, sys.stdin.buffer, sys.stdout.buffer)
 
 
 if __name__ == "__main__":
